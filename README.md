@@ -604,6 +604,15 @@ They come from the `MOVIES` folder of your disc, so check that it's in your
 disc image or in the `disc` folder you extracted. On the PC, the FFmpeg
 `.dll` files from the Windows zip must be next to `gdl.exe`.
 
+**My antivirus flags a DLL.**
+A few antivirus scanners (for example Cynet) flag the FFmpeg DLLs in the
+Windows download, such as `avcodec-61.dll` and `swresample-5.dll`. These
+play the intro movies. It's a false positive: the DLLs are unsigned builds
+of unmodified FFmpeg, and FFmpeg's source is one of each release's files.
+To be sure your copy is genuine, check the zip against `SHA256SUMS` from the
+release page (see [Getting Legacy Unbound](#getting-legacy-unbound)), then
+allow the files in your scanner.
+
 **A LAN game doesn't find the host.**
 Make sure everyone is on the same network and the same version. Windows
 Firewall may ask once when you host or join a LAN or online game; allow it
