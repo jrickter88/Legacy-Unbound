@@ -11,7 +11,8 @@ nothing in it is run. A label the repository doesn't have is skipped.
 Labels are only added, never taken away.
 
 - Platform: Windows to "platform: pc", Mac to "platform: mac", Linux and
-  Steam Deck to "platform: linux-deck", Switch to "platform: switch".
+  Steam Deck to "platform: linux-deck", Switch to "platform: switch",
+  Android to "platform: android".
 - The bug form's area to "area: <area>" (not "other"); the online form's
   "LAN or online" to "area: lan" or "area: online".
 - "type: crash-report" when the game filled in source = crash-prompt.
@@ -29,6 +30,7 @@ PLATFORMS = {
     "linux": "platform: linux-deck",
     "steam deck": "platform: linux-deck",
     "switch": "platform: switch",
+    "android": "platform: android",
 }
 AREAS = {"graphics", "audio", "input", "saves", "launcher", "updater", "crash", "online", "lan"}
 CODE = re.compile(r"\bLU-[0-9A-Z]{5}-[0-9A-Z]{5}\b")
@@ -215,6 +217,7 @@ def self_test():
     check("bug", labels_for(BUG), ["platform: linux-deck", "area: graphics", "type: crash-report"])
     check("bug, no code", labels_for(BUG_BARE), ["platform: pc", "needs-logs"])
     check("bug, attached", labels_for(BUG_ATTACHED), ["platform: pc"])
+    check("bug, android", labels_for(BUG_BARE.replace("Windows", "Android")), ["platform: android", "needs-logs"])
     check("online", labels_for(ONLINE), ["platform: pc", "platform: switch", "area: online"])
     check("lan", labels_for(ONLINE.replace("Online", "LAN")), ["platform: pc", "platform: switch", "area: lan"])
     check("idea", labels_for(IDEA), [])

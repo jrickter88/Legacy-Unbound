@@ -670,6 +670,7 @@ attach your game files.
 | Linux and Steam Deck | `~/.local/share/gdl-port/gdl/` |
 | Mac | `~/Library/Application Support/gdl-port/gdl/` |
 | Switch | `/switch/gdl/` on the SD card (`gdl.log`, `crash-*.txt`); desync reports in `/switch/gdl/user/` |
+| Android | the app's private folder, which Android keeps from file managers and other apps: use **Report a problem** on the start screen (**X** on a controller), which sends them for you |
 
 In [portable mode](#portable-mode) they are in `user-data` next to the game.
 Only the newest five crash and desync reports are kept.

@@ -26,6 +26,7 @@ body:
         - Linux
         - Steam Deck
         - Mac
+        - Android
     validations:
       required: true
   - type: input
@@ -44,6 +45,7 @@ body:
         - The launcher
         - play.bat
         - The Homebrew Menu (Switch)
+        - The app (Android)
         - Steam
         - Another way
   - type: dropdown

@@ -28,6 +28,7 @@ body:
         - Linux
         - Steam Deck
         - Mac
+        - Android
     validations:
       required: true
   - type: textarea

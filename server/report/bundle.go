@@ -33,7 +33,7 @@ const (
 )
 
 // Platforms the game ships on.
-var Platforms = map[string]bool{"windows": true, "linux": true, "steamdeck": true, "mac": true, "switch": true}
+var Platforms = map[string]bool{"windows": true, "linux": true, "steamdeck": true, "mac": true, "switch": true, "android": true}
 
 var (
 	versionRE = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,4}){1,3}$`)

@@ -38,6 +38,8 @@ const char *gdl_report_platform(void)
     return "windows";
 #elif defined(__APPLE__)
     return "mac";
+#elif defined(__ANDROID__)
+    return "android";
 #else
     const char *deck = getenv("SteamDeck");
     FILE *f;
@@ -801,6 +803,8 @@ static const char *form_platform(const char *p)
         return "Mac";
     if (!strcmp(p, "switch"))
         return "Switch";
+    if (!strcmp(p, "android"))
+        return "Android";
     return p;
 }
 

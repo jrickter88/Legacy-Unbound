@@ -80,6 +80,44 @@ static void default_window_size(int *w, int *h)
     *h = 480 * n;
 }
 
+#ifdef __ANDROID__
+/* Leaving the app (Home, the app switcher, the screen going off): SDL backs
+ * up the GL context the main thread holds and lets go of the window's EGL
+ * surface, and on the way back makes a new surface current with it, again
+ * on the main thread (SDL_androidevents.c). With GDL_RENDER_THREAD the
+ * render thread holds the context, so SDL backed up nothing and the render
+ * thread went on drawing into the old, destroyed surface: a black screen
+ * with the game still running (Legacy-Unbound issue 4). The context comes
+ * back to the main thread here first; SDL sends this event from the main
+ * thread's event pump, before its backup, and watchers run as it is sent.
+ * It stays there while in the background: the backup comes a pump or two
+ * later, and a frame end in between would hand the context straight back.
+ * SDL sends DIDENTERFOREGROUND from the pump that then restores the
+ * context with the new surface, so the first frame end after it engages
+ * the render thread again, whose SDL_GL_MakeCurrent picks up that surface. */
+static int android_background;
+
+static int SDLCALL android_lifecycle(void *data, SDL_Event *ev)
+{
+    (void)data;
+    if (ev->type == SDL_APP_WILLENTERBACKGROUND) {
+        printf("gdl: app in the background\n");
+        fflush(stdout);
+        android_background = 1;
+        if (!gdl_rt_here())
+            gdl_rt_release();
+    } else if (ev->type == SDL_APP_DIDENTERFOREGROUND) {
+        android_background = 0;
+        printf("gdl: app in the foreground\n");
+        fflush(stdout);
+    } else if (ev->type == SDL_RENDER_DEVICE_RESET) {
+        /* SDL made a new context: the old one's textures are gone. */
+        fprintf(stderr, "gdl: the GL context was lost while in the background\n");
+    }
+    return 1;
+}
+#endif
+
 static int open_window(void)
 {
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE;
@@ -171,6 +209,9 @@ static int open_window(void)
 #endif
         return -1;
     }
+#ifdef __ANDROID__
+    SDL_AddEventWatch(android_lifecycle, NULL);
+#endif
     /* Headless runs are paced by the fixed clock, not by vsync. */
     SDL_GL_SetSwapInterval(gdl_config.headless ? 0 : 1);
     if (gdl_config.fullscreen || whole_screen)
@@ -809,7 +850,11 @@ void gdl_platform_end_frame(void)
         } else {
             end_frame_gl(&f);
         }
-        if (gdl_rt_wanted() && !gdl_rt_engaged())
+        if (gdl_rt_wanted() && !gdl_rt_engaged()
+#ifdef __ANDROID__
+            && !android_background
+#endif
+        )
             gdl_rt_engage(window, gl_context);
     }
     check_fpu();

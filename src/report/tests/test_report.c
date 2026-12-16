@@ -489,6 +489,8 @@ static void test_issue_url(void)
     /* The QR's short form. */
     n = gdl_report_issue_url(url, sizeof url, "LU-7K3FQ-9M2XA", "switch", "1.4.0", NULL, 0);
     CHECK(n < 200 && strstr(url, "what=") == NULL && strstr(url, "platform=Switch") != NULL);
+    gdl_report_issue_url(url, sizeof url, "LU-7K3FQ-9M2XA", "android", "1.4.0", NULL, 0);
+    CHECK(strstr(url, "platform=Android") != NULL);
 }
 
 static void test_pow(void)
