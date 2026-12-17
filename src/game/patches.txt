@@ -1759,3 +1759,162 @@ void gdl_quick_chat_draw(void); /* src/game/quick_chat.c */
     gdl_quick_chat_draw(); /* src/game/patches.txt */
     MBEndBlits();
 >>>
+
+# The classic item list should display any nonempty slot, even when the
+# runtime power-up state has not been initialized for a loaded character.
+# Keep the item's enabled state and duration unchanged.
+@@ src/code/game/player.1n.c
+<<<
+    if (label) {
+        x = mini_inventory_states[plyr].center_x[0] + 12;
+        y = mini_inventory_states[plyr].center_y[0] - mini_inventory_states[plyr].transition_counter + 0x67;
+        switch (players[plyr].powerup_states[mini_inventory_states[plyr].selection]) {
+        case 1:
+        case 3:
+            DrawTextScaled(x, y, 6, 0xFFFFFF, 0.45f, label);
+            break;
+        case 2:
+            DrawGlowText(x, y, 0.45f, label);
+            break;
+        }
+    }
+===
+    int selection = mini_inventory_states[plyr].selection;
+    struct player *pp = &players[plyr];
+    const int slots = sizeof(pp->powerups) / sizeof(pp->powerups[0]);
+
+    if (label && selection >= 0 && selection < slots && pp->powerups[selection].timeleft != 0.0f) {
+        x = mini_inventory_states[plyr].center_x[0] + 12;
+        y = mini_inventory_states[plyr].center_y[0] - mini_inventory_states[plyr].transition_counter + 0x67;
+        if (pp->powerup_states[selection] == 2)
+            DrawGlowText(x, y, 0.45f, label);
+        else
+            DrawTextScaled(x, y, 6, 0xFFFFFF, 0.45f, label);
+    }
+>>>
+
+# Move selection and its label together in the same frame. Treat a missing
+# or expired selection as empty, including when reopening the item list.
+@@ src/code/game/player.1n.c
+<<<
+    if (mini_inventory_states[plyr].state == 1) {
+        if (pp->powerups[mini_inventory_states[plyr].selection].timeleft == 0.0 ||
+===
+    if (mini_inventory_states[plyr].state == 1) {
+        const int slots = sizeof(pp->powerups) / sizeof(pp->powerups[0]);
+        sel = mini_inventory_states[plyr].selection;
+        if (sel < 0 || sel >= slots || pp->powerups[sel].timeleft == 0.0 ||
+>>>
+
+@@ src/code/game/player.1n.c
+<<<
+        if (PlayerControl[plyr].edges & 0x40000000) {
+            AudioCursorSelect();
+            pp->powerup_states[mini_inventory_states[plyr].selection] =
+                pp->powerup_states[mini_inventory_states[plyr].selection] == 2 ? 3 : 2;
+        }
+===
+        sel = mini_inventory_states[plyr].selection;
+        if ((PlayerControl[plyr].edges & 0x40000000) && mini_inventory_states[plyr].state == 1 &&
+            sel >= 0 && sel < slots && pp->powerups[sel].timeleft != 0.0f) {
+            AudioCursorSelect();
+            pp->powerup_states[sel] = pp->powerup_states[sel] == 2 ? 3 : 2;
+        }
+>>>
+
+@@ src/code/game/player.1n.c
+<<<
+            if (mini_inventory_states[plyr].selection == -1) {
+                sel = mini_inventory_find_previous_selectable_item(plyr);
+                if (sel >= 0) {
+                    mini_inventory_states[plyr].selection = sel;
+                    mini_inventory_set_selection_info(plyr, sel);
+                }
+            }
+            if (mini_inventory_states[plyr].selection >= 0) {
+===
+            const int slots = sizeof(pp->powerups) / sizeof(pp->powerups[0]);
+            sel = mini_inventory_states[plyr].selection;
+            if (sel < 0 || sel >= slots || pp->powerups[sel].timeleft == 0.0f)
+                sel = mini_inventory_find_previous_selectable_item(plyr);
+            mini_inventory_states[plyr].selection = sel;
+            if (sel >= 0) {
+                mini_inventory_set_selection_info(plyr, sel);
+>>>
+
+@@ src/code/game/player.1n.c
+<<<
+    case 1:
+        mini_inventory_draw_label(plyr);
+        if (changed)
+            mini_inventory_set_selection_info(plyr, mini_inventory_states[plyr].selection);
+        break;
+===
+    case 1:
+        if (changed)
+            mini_inventory_set_selection_info(plyr, mini_inventory_states[plyr].selection);
+        mini_inventory_draw_label(plyr);
+        break;
+>>>
+
+# The player has 32 slots. Both directions used to wrap one slot early.
+@@ src/code/game/player.c
+<<<
+    int n = 0;
+
+    i++;
+    if (i >= 31)
+        i = 0;
+    while (pp->powerups[i].timeleft == 0.0) {
+        i++;
+        n++;
+        if (i >= 31)
+            i = 0;
+        if (n >= 31)
+            return -1;
+    }
+    return i;
+===
+    const int slots = sizeof(pp->powerups) / sizeof(pp->powerups[0]);
+
+    if (i < -1 || i >= slots)
+        i = -1;
+    for (int n = 0; n < slots; ++n) {
+        if (++i >= slots)
+            i = 0;
+        if (pp->powerups[i].timeleft != 0.0f)
+            return i;
+    }
+    return -1;
+>>>
+
+@@ src/code/game/player.c
+<<<
+    int n = 0;
+
+    if (i >= 0)
+        i--;
+    if (i == -1)
+        i = 30;
+    while (pp->powerups[i].timeleft == 0.0) {
+        i--;
+        n++;
+        if (i == -1)
+            i = 30;
+        if (n >= 31)
+            return -1;
+    }
+    return i;
+===
+    const int slots = sizeof(pp->powerups) / sizeof(pp->powerups[0]);
+
+    if (i < 0 || i >= slots)
+        i = 0;
+    for (int n = 0; n < slots; ++n) {
+        if (--i < 0)
+            i = slots - 1;
+        if (pp->powerups[i].timeleft != 0.0f)
+            return i;
+    }
+    return -1;
+>>>
