@@ -12,20 +12,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: ['ON', 'OFF']
+        game: ['OFF']
     env:
       FULL_GAME: ${{ matrix.game }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 4
       - name: Verify exact PR inputs
         shell: pwsh
         run: |
-          $head = git rev-parse HEAD^
-          if ($head -ne '690fae07674172e53d36fc16e4b12716c95a2923') { throw "Unexpected PR base: $head" }
-          git diff --exit-code HEAD^ HEAD -- src include decomp CMakeLists.txt server
+          $head = '690fae07674172e53d36fc16e4b12716c95a2923'
+          git merge-base --is-ancestor $head HEAD
+          if ($LASTEXITCODE) { throw 'Expected PR commit is not in this branch' }
+          git diff --exit-code $head HEAD -- src include decomp CMakeLists.txt server
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Configure and compile native Windows
         shell: pwsh

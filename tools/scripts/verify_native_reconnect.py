@@ -49,7 +49,7 @@ def frames(path):
 def run(exe, relay, players, owner):
     with tempfile.TemporaryDirectory(prefix="gdl-native-resume-") as work:
         folder = Path(work)
-        log = folder / "host.log"
+        log = folder / "host.stdout"
         final = folder / "final.gdll"
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.bind(("127.0.0.1", 0))
@@ -91,7 +91,7 @@ def run(exe, relay, players, owner):
             if owner:
                 joined = wait_log(log, r"player 2 joins at frame (\d+)")[1]
                 wait_log(log, r"player 2 is in the game")
-                wait_log(folder / "return.log", r"caught up at frame \d+: playing live")
+                wait_log(folder / "return.stdout", r"caught up at frame \d+: playing live")
             else:
                 wait_log(log, r"server \(port 1\).*told the game has started")
             assert host.wait(35) == 0, "host did not finish its game"
@@ -109,7 +109,8 @@ def run(exe, relay, players, owner):
                   f"{'original profile resumed its old seat' if owner else 'same-IP stranger refused'}, "
                   f"player 2 transitions at {transitions}", flush=True)
         except BaseException:
-            for path in sorted(folder.glob("*.log")):
+            print("Child exit codes:", [p.poll() for p in ps], flush=True)
+            for path in sorted(folder.glob("*.stdout")):
                 print(f"--- {path.name} ---")
                 print("\n".join(path.read_text(errors="replace").splitlines()[-24:]))
             raise
