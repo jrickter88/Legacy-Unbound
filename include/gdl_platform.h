@@ -26,6 +26,10 @@ typedef struct GdlConfig {
     int vsync;          /* GDL_VSYNC=1: frames end at a vblank (gdl_platform_set_vsync) */
     int anisotropy;     /* GDL_ANISOTROPY: anisotropic texture filtering, 1 = off */
     int msaa;           /* GDL_MSAA: multisample anti-aliasing samples, 0 = off */
+    int scale_cap;      /* the highest scale this screen is offered (gdl_config_apply_caps); 0 unknown */
+    int scale_asked;    /* the scale the file, environment or Options > Graphics asks for; scale is
+                         * that at most scale_cap */
+    int gpu_size;       /* the GL's largest texture and renderbuffer side; 0 unknown */
     int interpolate;    /* GDL_INTERPOLATE=1: a frame drawn between each two of the game's */
     int net;            /* GDL_NET: 0 off, 1 host, 2 join a LAN session (include/gdl_net.h) */
 } GdlConfig;
@@ -63,6 +67,52 @@ int gdl_config_is_new(void);
  * default interpolate = 0 written out, which a load turns into 1. Tests
  * set it to check that migration on any host. */
 extern int gdl_config_old_interp_off;
+/* 1 in the Android build: its gdl.ini files before version 8 had the old
+ * default glyphs = xbox written out, which a load turns into auto. Tests
+ * set it as for interpolate. */
+extern int gdl_config_old_glyphs_xbox;
+
+/* Per-device caps on the [video] choices (docs/pc-settings.md). The scale
+ * choices are 1, 2, 3, 4, 6 and 8 (1 to 3 on the Switch). */
+/* The highest scale a platform offers: 3 on the Switch, else 8. */
+int gdl_scale_platform_max(void);
+/* The scale always offered whatever the screen: 3 on Android, else 1. */
+int gdl_scale_platform_floor(void);
+/* The highest scale worth offering on a screen screen_h real pixels tall:
+ * the largest choice whose 480*N is at most twice the screen's height,
+ * never below what Auto picks there (gdl_scale_auto) or floor, never above
+ * most (the platform's or the GPU's). screen_h <= 0 (unknown): most. */
+int gdl_scale_cap(int screen_h, int most, int floor);
+/* gdl_scale_cap with this platform's limits and floor and a GPU whose
+ * largest side is gpu_size (0: unknown). */
+int gdl_scale_device_cap(int screen_h, int gpu_size);
+/* 1 on Android: a scale above the screen's cap is lowered for the run but
+ * stays in gdl.ini, since the device may be on a TV next time. Tests set
+ * it to check both on any host. */
+extern int gdl_config_scale_run_only;
+/* The scale Auto picks to show 480 lines at shown_h: the smallest whole
+ * scale at least as tall, at least 1. */
+int gdl_scale_auto(int shown_h);
+/* The highest scale a GPU whose largest texture and renderbuffer side is
+ * size can draw the 640x480 picture at (8 when size <= 0, unknown). */
+int gdl_scale_gpu_max(int size);
+/* The most MSAA samples offered: 2 on the Switch, 4 on Android, else 8. */
+int gdl_msaa_cap(void);
+/* The back buffer's width at 1x for an aspect (W/H; 0 or below 4:3: the
+ * game's own 640), as the renderer draws it with widescreen on. */
+int gdl_view_width(float aspect);
+/* Lowers gdl_config's scale and msaa to the caps for a screen screen_h
+ * pixels tall and a GPU whose largest side is gpu_size (0: unknown), with
+ * a log line each. A value from gdl.ini is written back lowered, so the
+ * launcher and Options > Graphics show what runs (a scale over only this
+ * screen's cap not on Android: gdl_config_scale_run_only); one from the
+ * environment is only lowered for this run. Sets scale_cap, scale_asked
+ * and gpu_size. */
+void gdl_config_apply_caps(int screen_h, int gpu_size);
+/* The window is now on a screen screen_h pixels tall (a TV plugged in or
+ * out, the window moved): scale_cap again, and scale back to scale_asked
+ * at most that. Nothing is written. */
+void gdl_config_screen_changed(int screen_h);
 
 /* The settings table, for the launcher (launcher/), which edits the same
  * file and so can never offer a setting the game doesn't read. */
@@ -102,6 +152,10 @@ extern int (*gdl_event_hook)(const void *ev);
  * the hidden window to the desktop, so nothing is ever shown. */
 void gdl_platform_set_fullscreen(int on);
 int gdl_platform_fullscreen(void);
+/* The height in real pixels of the screen the window is on (a Retina
+ * Mac's display bounds are in points), or the window's drawable height if
+ * that is larger; 0 with no window. */
+int gdl_platform_screen_height(void);
 
 /* Ends a frame: presents and advances the clock by one frame, then calls
  * gdl_frame_hook if one is set. The game builds (src/game/entry.c) set it
@@ -247,6 +301,13 @@ extern GdlPadBotFn gdl_pad_rollback_hook;
  * with the final one. Null outside rollback. */
 typedef int (*GdlPadPresenceFn)(int port, unsigned long long frame, int connected);
 extern GdlPadPresenceFn gdl_pad_presence_hook;
+/* pad: the ports whose player left a netplay session (present, then not,
+ * in the session's presence) since the frame end last took them, a bit per
+ * port; with GDL_PAD_UNPLUG_LEAVES=1 a pad script's UNPLUG counts too
+ * (netrun.py's reference). The frame end (src/game/entry.c) takes the
+ * player out of the game as one who quits, so the game never asks for the
+ * controller back (Legacy-Unbound issue 7). */
+extern unsigned gdl_pad_left;
 
 /* pad: every SDL event gdl_platform_poll sees (an SDL_Event pointer). */
 void gdl_pad_event(const void *sdl_event);

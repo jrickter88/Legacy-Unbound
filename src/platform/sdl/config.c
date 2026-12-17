@@ -43,6 +43,18 @@ GdlConfig gdl_config;
 #define GDL_DEFAULT_ANISOTROPY "16"
 #define GDL_DEFAULT_MSAA "4"
 #endif
+/* Vsync: on where the display's rate is known to suit the game. The
+ * Switch's screen and TV output are 60 Hz: two vblanks a frame is a
+ * steady 30.00 fps (measured on A1: 33.33 ms a frame, worst 35 ms). A
+ * Mac's 120 Hz screen: four, with the frame in between at two, 60.0
+ * pictures a second in A1 against about 54 without vsync. One macro for
+ * the file's default and the running game's, so a first start (no
+ * gdl.ini yet) runs with what it writes. */
+#if defined(__SWITCH__) || defined(__APPLE__) || defined(__ANDROID__)
+#define GDL_DEFAULT_VSYNC "1"
+#else
+#define GDL_DEFAULT_VSYNC "0"
+#endif
 /* The internal resolution: the window's own on the PC. A Mac's GL takes
  * about 7 ms of GPU a frame at 4x in a 1200x900 Retina window, too much
  * for 60 pictures a second in A1's big fights; 3x took 4.5 ms
@@ -64,7 +76,7 @@ GdlConfig gdl_config;
 typedef GdlSetting Setting;
 
 static const Setting settings[] = {
-    {"GDL_SETTINGS_VERSION", "settings", "version", "7", "this file's format; leave it as it is"},
+    {"GDL_SETTINGS_VERSION", "settings", "version", "8", "this file's format; leave it as it is"},
     {"GDL_FULLSCREEN", "video", "fullscreen", "0", "0 = window, 1 = desktop fullscreen (Alt+Enter or F11 switches)"},
     {"GDL_WIDTH", "video", "width", "0", "window size at start; 0 = the largest multiple of 640x480 that fits"},
     {"GDL_HEIGHT", "video", "height", "0", NULL},
@@ -76,15 +88,7 @@ static const Setting settings[] = {
      "anti-aliasing (MSAA): 0 (off), 2, 4 or 8 samples; smoother edges, costs GPU time"},
     {"GDL_ASPECT", "video", "aspect", "auto",
      "auto (as wide as the window or screen), 4:3 (the original), 16:9 or any W:H, or stretch"},
-#if defined(__SWITCH__) || defined(__APPLE__) || defined(__ANDROID__)
-    /* The Switch's screen and TV output are 60 Hz: two vblanks a frame is
-     * a steady 30.00 fps (measured on A1: 33.33 ms a frame, worst 35 ms).
-     * A Mac's 120 Hz screen: four, with the frame in between at two, 60.0
-     * pictures a second in A1 against about 54 without vsync. */
-    {"GDL_VSYNC", "video", "vsync", "1",
-#else
-    {"GDL_VSYNC", "video", "vsync", "0",
-#endif
+    {"GDL_VSYNC", "video", "vsync", GDL_DEFAULT_VSYNC,
      "1 = wait for the display (no tearing) if its refresh suits the game's 29.4 fps\n"
      "# (60, 90, 120, 144 or 240 Hz; else it stays off); 0 = off, the game's own timing"},
     /* On the Switch too since its frames are timed from the display's
@@ -189,12 +193,15 @@ static const Setting settings[] = {
      * (src/platform/button_words.c). */
 #ifdef __SWITCH__
     {"GDL_GLYPHS", "controller", "glyphs", "switch",
+#elif defined(__ANDROID__)
+    {"GDL_GLYPHS", "controller", "glyphs", "auto",
 #else
     {"GDL_GLYPHS", "controller", "glyphs", "xbox",
 #endif
-     "the controller the game shows: xbox (the original buttons and picture)\n"
-     "# or switch (the Switch button in each place: B, A, Y, X; a Pro Controller\n"
-     "# on the Control Style screen; PLUS for START in the text)"},
+     "the controller the game shows: xbox (the original buttons and picture),\n"
+     "# switch (the Switch button in each place: B, A, Y, X; a Pro Controller\n"
+     "# on the Control Style screen; PLUS for START in the text) or auto (the\n"
+     "# letters printed on the controller in hand: switch for Nintendo-style ones)"},
     /* LAN play (src/platform/xdk/xapi/net.c, docs/netplay.md). */
     {"GDL_START_SCREEN", "net", "start_screen", "1",
      "1 = the start screen (Play, Host a LAN game, Join a LAN game) before the game; 0 = straight in"},
@@ -242,14 +249,19 @@ static const Setting settings[] = {
  * default aspect; 3 made auto the default [net] delay; 4 made 1 the
  * Switch's default interpolate; 5 made the project's server the default
  * [net] server; 6 made 1 the Mac's default vsync; 7 made 3 the Mac's
- * default scale. */
-#define SETTINGS_VERSION 7
-#define SETTINGS_VERSION_STR "7"
+ * default scale; 8 made auto Android's default [controller] glyphs. */
+#define SETTINGS_VERSION 8
+#define SETTINGS_VERSION_STR "8"
 
 #ifdef __SWITCH__
 int gdl_config_old_interp_off = 1;
 #else
 int gdl_config_old_interp_off = 0;
+#endif
+#ifdef __ANDROID__
+int gdl_config_old_glyphs_xbox = 1;
+#else
+int gdl_config_old_glyphs_xbox = 0;
 #endif
 
 static char *values[NSETTINGS]; /* from the file; NULL when it has none */
@@ -514,7 +526,7 @@ static void load_file(void)
     int v_version = index_of("GDL_SETTINGS_VERSION"), v_aspect = index_of("GDL_ASPECT");
     int v_delay = index_of("GDL_NET_DELAY"), v_interp = index_of("GDL_INTERPOLATE");
     int v_server = index_of("GDL_NET_SERVER"), v_vsync = index_of("GDL_VSYNC");
-    int v_scale = index_of("GDL_SCALE");
+    int v_scale = index_of("GDL_SCALE"), v_glyphs = index_of("GDL_GLYPHS");
 
     for (i = 0; i < NSETTINGS; i++) {
         SDL_free(values[i]);
@@ -545,6 +557,13 @@ static void load_file(void)
         if (was < 4 && gdl_config_old_interp_off && values[v_interp] && strcmp(values[v_interp], "0") == 0) {
             SDL_free(values[v_interp]);
             values[v_interp] = SDL_strdup("1");
+        }
+        /* Before 8 an Android build wrote its default glyphs = xbox out
+         * (there was no choice to make in the game): it becomes auto, the
+         * new default, once. */
+        if (was < 8 && gdl_config_old_glyphs_xbox && values[v_glyphs] && strcmp(values[v_glyphs], "xbox") == 0) {
+            SDL_free(values[v_glyphs]);
+            values[v_glyphs] = SDL_strdup("auto");
         }
         /* Before 5 the default server was none, written out empty: it
          * becomes the project's server, once. From 5 on an empty one is
@@ -604,6 +623,162 @@ void gdl_config_set_aspect(const char *a)
         fprintf(stderr, "gdl: aspect %s is not auto, 4:3, W:H or stretch; using 4:3\n", a);
 }
 
+/* The scale choices (Options > Graphics, the launcher). */
+static const int scale_choices[] = {1, 2, 3, 4, 6, 8};
+
+int gdl_scale_platform_max(void)
+{
+#if defined(__SWITCH__)
+    /* The Switch's GPU has no time for more. */
+    return 3;
+#else
+    return 8;
+#endif
+}
+
+int gdl_scale_platform_floor(void)
+{
+#ifdef __ANDROID__
+    /* A handheld's own 720 or 1080 lines would stop at 2x or 4x; up to 3x
+     * is always offered there. */
+    return 3;
+#else
+    return 1;
+#endif
+}
+
+#ifdef __ANDROID__
+int gdl_config_scale_run_only = 1;
+#else
+int gdl_config_scale_run_only = 0;
+#endif
+
+int gdl_scale_auto(int shown_h)
+{
+    int n = (shown_h + 479) / 480;
+    return n > 1 ? n : 1;
+}
+
+int gdl_scale_cap(int screen_h, int most, int floor)
+{
+    int i, cap = 1, a;
+
+    if (screen_h <= 0)
+        return most > 0 ? most : 1;
+    /* More than twice the screen's lines is only drawn to be thrown away. */
+    for (i = 0; i < (int)(sizeof scale_choices / sizeof scale_choices[0]); i++)
+        if (480 * scale_choices[i] <= 2 * screen_h)
+            cap = scale_choices[i];
+    a = gdl_scale_auto(screen_h);
+    if (cap < a)
+        cap = a;
+    if (cap < floor)
+        cap = floor;
+    if (most > 0 && cap > most)
+        cap = most;
+    return cap;
+}
+
+int gdl_scale_gpu_max(int size)
+{
+    int n = 8;
+
+    while (n > 1 && size > 0 && 640 * n > size)
+        n--;
+    return n;
+}
+
+int gdl_msaa_cap(void)
+{
+#if defined(__SWITCH__)
+    /* 2x already takes a handheld frame to 32 of its 33 ms (above). */
+    return 2;
+#elif defined(__ANDROID__)
+    return 4;
+#else
+    return 8;
+#endif
+}
+
+int gdl_view_width(float aspect)
+{
+    if (aspect > 32.0f / 9.0f)
+        aspect = 32.0f / 9.0f;
+    if (aspect * 480.0f <= 640.0f)
+        return 640;
+    return (int)(aspect * 480.0f + 0.5f) & ~3;
+}
+
+/* The platform's and the GPU's highest scale. */
+static int scale_most(int gpu_size)
+{
+    int most = gdl_scale_platform_max(), gpu = gdl_scale_gpu_max(gpu_size);
+
+    return gpu < most ? gpu : most;
+}
+
+int gdl_scale_device_cap(int screen_h, int gpu_size)
+{
+    return gdl_scale_cap(screen_h, scale_most(gpu_size), gdl_scale_platform_floor());
+}
+
+/* One setting lowered to its cap: logged, and written back when gdl.ini
+ * gave it, unless run_only (the environment's stays as it is too, for
+ * this run only). */
+static void lower(const char *env, const char *name, int *v, int cap, const char *why, int run_only)
+{
+    char buf[16];
+    const char *e = getenv(env);
+
+    if (*v <= cap)
+        return;
+    fprintf(stderr, "gdl: graphics: %s %d is more than this %s; using %d\n", name, *v, why, cap);
+    *v = cap;
+    if ((e && *e) || run_only)
+        return;
+    snprintf(buf, sizeof buf, "%d", cap);
+    if (config_path[0] && gdl_setting_save(env, buf) == 0)
+        fprintf(stderr, "gdl: graphics: %s = %d saved to %s\n", name, cap, config_path);
+}
+
+void gdl_config_apply_caps(int screen_h, int gpu_size)
+{
+    int most = scale_most(gpu_size), by_screen;
+
+    gdl_config.gpu_size = gpu_size;
+    gdl_config.scale_asked = gdl_config.scale;
+    gdl_config.scale_cap = gdl_scale_device_cap(screen_h, gpu_size);
+    /* Lowered for this screen only, the device's own: on Android the same
+     * file serves a TV the handheld plugs into (scale_run_only), so only
+     * more than the device can draw at all is written back. */
+    by_screen = gdl_config.scale <= most;
+    lower("GDL_SCALE", "scale", &gdl_config.scale, gdl_config.scale_cap,
+          by_screen ? "screen needs" : "graphics card can draw", by_screen && gdl_config_scale_run_only);
+    if (!by_screen || !gdl_config_scale_run_only)
+        gdl_config.scale_asked = gdl_config.scale;
+    lower("GDL_MSAA", "msaa", &gdl_config.msaa, gdl_msaa_cap(), "device takes", 0);
+}
+
+void gdl_config_screen_changed(int screen_h)
+{
+    int cap, s;
+
+    /* Headless runs keep what they ask for (gdl_config_apply_caps). */
+    if (screen_h <= 0 || gdl_config.headless)
+        return;
+    cap = gdl_scale_device_cap(screen_h, gdl_config.gpu_size);
+    if (cap == gdl_config.scale_cap)
+        return;
+    gdl_config.scale_cap = cap;
+    s = gdl_config.scale_asked < cap ? gdl_config.scale_asked : cap;
+    fprintf(stderr, "gdl: graphics: a screen %d tall: scale up to %d", screen_h, cap);
+    if (s != gdl_config.scale) {
+        fprintf(stderr, "; using %d", s);
+        gdl_config.scale = s;
+    }
+    fprintf(stderr, "\n");
+}
+
 void gdl_config_load(void)
 {
     memset(&gdl_config, 0, sizeof(gdl_config));
@@ -626,6 +801,7 @@ void gdl_config_load(void)
     gdl_config.scale = setting_int("GDL_SCALE", gdl_config.headless ? 1 : GDL_DEFAULT_SCALE_N);
     if (gdl_config.scale < 0)
         gdl_config.scale = 0;
+    gdl_config.scale_asked = gdl_config.scale;
     {
         const char *f = gdl_setting("GDL_FILTER");
         gdl_config.filter_nearest = f && (SDL_strcasecmp(f, "nearest") == 0 || SDL_strcasecmp(f, "sharp") == 0);
@@ -648,11 +824,7 @@ void gdl_config_load(void)
     if (gdl_config.msaa > 16)
         gdl_config.msaa = 16;
     /* Headless runs are paced by the fixed clock, never the display. */
-#if defined(__SWITCH__) || defined(__APPLE__)
-    gdl_config.vsync = !gdl_config.headless && setting_int("GDL_VSYNC", 1) != 0;
-#else
-    gdl_config.vsync = !gdl_config.headless && setting_int("GDL_VSYNC", 0) != 0;
-#endif
+    gdl_config.vsync = !gdl_config.headless && setting_int("GDL_VSYNC", atoi(GDL_DEFAULT_VSYNC)) != 0;
     /* Headless runs keep the game's own frames unless asked, so reference
      * frames never change. */
     gdl_config.interpolate = setting_int("GDL_INTERPOLATE", gdl_config.headless ? 0 : 1) != 0;

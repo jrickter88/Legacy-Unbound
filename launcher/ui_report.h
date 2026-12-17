@@ -45,6 +45,9 @@ typedef struct UiReport {
     int switch_buttons;
     int keyboard;      /* a real keyboard types (PC, Mac, Linux): Enter goes on */
     int deck;          /* on a Steam Deck: how to bring up its keyboard */
+    int screen_kb;     /* the pad goes on, OK or a tap brings up an on-screen
+                        * keyboard that types into the box (Android) */
+    int typing;        /* that keyboard is up: the cursor shows */
     int launcher;      /* in the launcher: the issue form opens in the browser */
     double t;
     char text[GDL_REPORT_DESC_MAX * 4 + 1];

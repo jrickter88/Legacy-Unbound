@@ -30,6 +30,8 @@ tools/**
 !tools/hooks/
 !tools/hooks/**
 !tools/release.py
+!tools/rc_check.py
+!tools/release_issues.py
 !tools/binid.py
 !tools/symbolize.py
 !tools/hotfix.py

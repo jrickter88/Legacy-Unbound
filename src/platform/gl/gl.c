@@ -29,6 +29,14 @@ int gdl_gl_init(void)
         return -1;
     }
     fprintf(stderr, "gdl: GL %s (%s)\n", version, (const char *)GLF(GetString)(GL_RENDERER));
+    {
+        /* The largest back buffer side, for the scale cap
+         * (gdl_config_apply_caps; gl_d3d.c's max_scale checks it again). */
+        GLint rb = 0, tex = 0;
+        GLF(GetIntegerv)(GL_MAX_RENDERBUFFER_SIZE, &rb);
+        GLF(GetIntegerv)(GL_MAX_TEXTURE_SIZE, &tex);
+        gdl_config.gpu_size = tex > 0 && (tex < rb || rb <= 0) ? tex : rb;
+    }
 #ifdef GDL_GLES
     {
         /* "OpenGL ES 3.2 ...": below 3.2, GLSL ES 3.00 and what the

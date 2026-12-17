@@ -1,0 +1,152 @@
+# Pad script for ci.py's real-rules check (gamecheck.py's fight run;
+# format: docs/xapi.md), with GDL_START_WAVE=0x100 and damage on: the
+# route into A1 of gamecheck_idle_pad.txt up to the character (frame 758;
+# A1 starts at 800), then from frame 830 the player turns to each side in
+# turn, a short step with the stick, and swings (A) twice, among the grunts
+# that gather round them at the start of A1 (a dozen within 3 units), to
+# frame 2390. The grunts hit back from about frame 930.
+0 0 NONE
+200 0 START
+260 0 NONE
+300 0 A
+360 0 NONE
+400 0 A
+460 0 NONE
+620 0 UP
++6 0 NONE
++20 0 RIGHT
++6 0 NONE
++20 0 A
++6 0 NONE
+758 0 A
+764 0 NONE
+830 0 LX=32767
++8 0 LX=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+890 0 LY=-32768
++8 0 LY=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+950 0 LX=-32768
++8 0 LX=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1010 0 LY=32767
++8 0 LY=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1070 0 LX=32767
++8 0 LX=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1130 0 LY=-32768
++8 0 LY=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1190 0 LX=-32768
++8 0 LX=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1250 0 LY=32767
++8 0 LY=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1310 0 LX=32767
++8 0 LX=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1370 0 LY=-32768
++8 0 LY=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1430 0 LX=-32768
++8 0 LX=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1490 0 LY=32767
++8 0 LY=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1550 0 LX=32767
++8 0 LX=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1610 0 LY=-32768
++8 0 LY=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1670 0 LX=-32768
++8 0 LX=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1730 0 LY=32767
++8 0 LY=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1790 0 LX=32767
++8 0 LX=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1850 0 LY=-32768
++8 0 LY=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1910 0 LX=-32768
++8 0 LX=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+1970 0 LY=32767
++8 0 LY=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+2030 0 LX=32767
++8 0 LX=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+2090 0 LY=-32768
++8 0 LY=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+2150 0 LX=-32768
++8 0 LX=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE
+2210 0 LY=32767
++8 0 LY=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+2270 0 LX=32767
++8 0 LX=32767 A
++6 0 NONE
++20 0 A
++6 0 NONE
+2330 0 LY=-32768
++8 0 LY=-32768 A
++6 0 NONE
++20 0 A
++6 0 NONE

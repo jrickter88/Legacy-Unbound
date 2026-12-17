@@ -7,6 +7,7 @@
 #include "../xdk/gfx/d3d_internal.h"
 #include "gdl_texpack.h"
 #include "gdl_rt.h"
+#include "gdl_video_options.h"
 
 /* GDL_RENDER_THREAD: the viewport the render thread was last sent; the
  * device's own is the main thread's. */
@@ -83,6 +84,9 @@ static struct {
     GLuint resolve, ms_color, iresolve, ims_color;
     int samples; /* MSAA samples per pixel; 0 = off */
     int aniso;   /* GDL_ANISOTROPY, clamped to what the GL allows; 1 = off */
+    /* gdl_config's msaa and anisotropy that samples and aniso were made
+     * from: Options > Graphics changes them as the game runs. */
+    int msaa_asked, aniso_asked;
     GLuint vao, vbo, ibo;
     /* vbo and ibo are rings the draws stream into, so a draw costs a
      * mapped copy instead of a fresh buffer each (docs/gfx.md). */
@@ -203,6 +207,8 @@ static int want_scale(int shown_h)
 }
 
 static void alloc_storage(void);
+static int hd_pack_there(void);
+static void free_extra(void);
 
 /* A renderbuffer's storage, multisampled with GDL_MSAA. */
 static void rb_storage(GLuint rb, GLenum fmt, int w, int h)
@@ -372,8 +378,13 @@ static int glb_device_init_body(int width, int height)
     if (B.vw != width)
         fprintf(stderr, "gdl: widescreen: %dx%d drawn %d wide\n", width, height, B.vw);
     B.scale = want_scale(height);
+    gdl_video_view_w = B.vw;
+    gdl_video_view_scale = B.scale;
     B.samples = want_samples();
     B.aniso = want_aniso();
+    B.msaa_asked = gdl_config.msaa;
+    B.aniso_asked = gdl_config.anisotropy;
+    gdl_video_hd_pack = hd_pack_there;
     if (make_back_buffer() != 0) {
         int had = B.samples;
         free_back_buffer();
@@ -431,15 +442,8 @@ static void glb_device_shutdown_body(void)
     GLF(DeleteBuffers)(1, &B.vbo);
     GLF(DeleteBuffers)(1, &B.ibo);
     GLF(DeleteVertexArrays)(1, &B.vao);
-    if (B.extra) {
-        free_draw_fbo(&B.ifbo, &B.iresolve);
-        GLF(DeleteFramebuffers)(1, &B.hfbo);
-        GLF(DeleteTextures)(1, &B.icolor);
-        GLF(DeleteTextures)(1, &B.hcolor);
-        GLF(DeleteRenderbuffers)(1, &B.idepth);
-        if (B.ims_color)
-            GLF(DeleteRenderbuffers)(1, &B.ims_color);
-    }
+    if (B.extra)
+        free_extra();
     free_back_buffer();
     GLF(BindFramebuffer)(GL_FRAMEBUFFER, 0);
     free(B.decode);
@@ -475,6 +479,55 @@ fail:
     GLF(BindFramebuffer)(GL_FRAMEBUFFER, B.fbo);
     B.extra = -1;
     return -1;
+}
+
+static void free_extra(void)
+{
+    if (B.extra <= 0)
+        return;
+    free_draw_fbo(&B.ifbo, &B.iresolve);
+    GLF(DeleteFramebuffers)(1, &B.hfbo);
+    GLF(DeleteTextures)(1, &B.icolor);
+    GLF(DeleteTextures)(1, &B.hcolor);
+    GLF(DeleteRenderbuffers)(1, &B.idepth);
+    if (B.ims_color)
+        GLF(DeleteRenderbuffers)(1, &B.ims_color);
+    B.hfbo = B.icolor = B.hcolor = B.idepth = B.ims_color = 0;
+    B.extra = 0;
+}
+
+/* A new GDL_MSAA from Options > Graphics, between frames: the back
+ * buffer (and the in-between frame's, if made) again at n samples, or
+ * without MSAA if the GL can't make that. The next frame starts with a
+ * clear, as every frame does. */
+static void set_samples(int n)
+{
+    int had_extra = B.extra > 0, interp = B.target == B.ifbo && B.ifbo;
+
+    gdl_glb_flush();
+    free_extra();
+    free_back_buffer();
+    B.samples = n;
+    if (make_back_buffer() != 0) {
+        free_back_buffer();
+        if (B.samples)
+            fprintf(stderr, "gdl: no %dx MSAA back buffer; MSAA off\n", B.samples);
+        B.samples = 0;
+        if (make_back_buffer() != 0)
+            fprintf(stderr, "gdl: D3D back buffer FBO incomplete\n");
+    }
+    if (had_extra)
+        make_extra();
+    B.held = 0;
+    if (B.extra > 0)
+        gdl_interp_reset(); /* recorded into the old buffers */
+    B.target = interp && B.extra > 0 ? B.ifbo : B.fbo;
+    B.bound = 0;
+    GLF(BindFramebuffer)(GL_FRAMEBUFFER, B.target);
+    if (B.samples)
+        fprintf(stderr, "gdl: MSAA %dx\n", B.samples);
+    else
+        fprintf(stderr, "gdl: MSAA off\n");
 }
 
 static int glb_set_target_body(int interp)
@@ -756,6 +809,12 @@ static int present_body(int width, int height)
                 GLF(Disable)(GL_SCISSOR_TEST);
                 B.gc.scissor = 0;
             }
+            /* Some drivers apply the colour write mask to blits: a mask the
+             * game left on would corrupt the held picture (LU #6). */
+            if (B.gc.color_mask != 15) {
+                GLF(ColorMask)(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                B.gc.color_mask = 15;
+            }
             GLF(BlitFramebuffer)(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
             B.bound = 0;
             B.held = 1;
@@ -785,6 +844,22 @@ static int present_body(int width, int height)
         alloc_storage();
         fprintf(stderr, "gdl: internal resolution %dx%d (%dx)\n", B.vw * s, B.h * s, s);
     }
+    /* Options > Graphics: anti-aliasing and anisotropy from the next
+     * frame. Textures take the new anisotropy as they are next bound. */
+    if (gdl_config.msaa != B.msaa_asked) {
+        int n;
+        B.msaa_asked = gdl_config.msaa;
+        n = want_samples();
+        if (n != B.samples)
+            set_samples(n);
+    }
+    if (gdl_config.anisotropy != B.aniso_asked) {
+        B.aniso_asked = gdl_config.anisotropy;
+        B.aniso = want_aniso();
+        fprintf(stderr, "gdl: anisotropic filtering %dx\n", B.aniso);
+    }
+    gdl_video_view_w = B.vw;
+    gdl_video_view_scale = B.scale;
     gdl_glb_viewport(cur_vp());
     return 1;
 }
@@ -1126,6 +1201,34 @@ static int hd_try(const char *path)
 
 static void hd_open_body(void);
 
+/* The pack's place next to gdl.ini (the launcher builds it there). */
+static int hd_user_pack(char *path, size_t size)
+{
+    const char *cfg = gdl_config_path();
+    size_t n = cfg ? strlen(cfg) : 0;
+
+    while (n > 0 && cfg[n - 1] != '/' && cfg[n - 1] != '\\')
+        n--;
+    if (n == 0 || n + sizeof GDL_TEXPACK_FILE >= size)
+        return 0;
+    snprintf(path, size, "%.*s%s", (int)n, cfg, GDL_TEXPACK_FILE);
+    return 1;
+}
+
+#ifdef __ANDROID__
+/* Android: where adb can put one too, the app's external files folder
+ * (adb push hd-textures.gtp /sdcard/Android/data/<package>/files/). */
+static int hd_adb_pack(char *path, size_t size)
+{
+    const char *ext = SDL_AndroidGetExternalStoragePath();
+
+    if (!ext || !*ext)
+        return 0;
+    snprintf(path, size, "%s/%s", ext, GDL_TEXPACK_FILE);
+    return 1;
+}
+#endif
+
 static void hd_open(void)
 {
     hd_open_body();
@@ -1159,18 +1262,53 @@ static void hd_open_body(void)
     }
     {
         char path[1024];
-        const char *cfg = gdl_config_path();
-        size_t n = cfg ? strlen(cfg) : 0;
-        while (n > 0 && cfg[n - 1] != '/' && cfg[n - 1] != '\\')
-            n--;
-        if (n > 0 && n + sizeof GDL_TEXPACK_FILE < sizeof path) {
-            snprintf(path, sizeof path, "%.*s%s", (int)n, cfg, GDL_TEXPACK_FILE);
-            if (hd_try(path))
-                return;
-        }
+        if (hd_user_pack(path, sizeof path) && hd_try(path))
+            return;
+#ifdef __ANDROID__
+        if (hd_adb_pack(path, sizeof path) && hd_try(path))
+            return;
+#endif
     }
 #ifdef __SWITCH__
     hd_try(gdl_nx_path("/" GDL_TEXPACK_FILE));
+#endif
+}
+
+static int file_there(const char *path)
+{
+    FILE *f = path && *path ? fopen(path, "rb") : NULL;
+
+    if (f)
+        fclose(f);
+    return f != NULL;
+}
+
+/* Options > Graphics > HD Textures: 1 if there is a pack to turn on or
+ * off. The open one; else, where the game hasn't looked (hd_textures =
+ * off, or no texture yet), a file where it would. */
+static int hd_pack_there(void)
+{
+    const char *v = gdl_setting("GDL_HD_TEXTURES");
+    char path[1024];
+
+    if (HD.pack)
+        return 1;
+#ifndef __ANDROID__
+    if (HD.tried && !HD.off)
+        return 0;
+#endif
+    /* On Android a pack imported as the game runs (HdPack.java) is there
+     * for the next start. */
+    if (v && *v && SDL_strcasecmp(v, "auto") != 0 && SDL_strcasecmp(v, "off") != 0)
+        return file_there(v);
+    if (hd_user_pack(path, sizeof path) && file_there(path))
+        return 1;
+#ifdef __ANDROID__
+    return hd_adb_pack(path, sizeof path) && file_there(path);
+#elif defined(__SWITCH__)
+    return file_there(gdl_nx_path("/" GDL_TEXPACK_FILE));
+#else
+    return 0;
 #endif
 }
 
@@ -1514,7 +1652,7 @@ static void bind_stage(int s, GdlTexture *t, const GdlPalette *pal, const DWORD 
     }
     /* GDL_ANISOTROPY on smoothed textures; point-sampled ones stay as the
      * game set them. */
-    if (B.aniso > 1) {
+    if (B.aniso > 1 || t->samp_aniso > 1) { /* > 1 before: turned down since */
         uint32_t a = min == GL_NEAREST || min == GL_NEAREST_MIPMAP_NEAREST ? 1u : (uint32_t)B.aniso;
         if (t->samp_aniso != a) {
             GLfloat f = (GLfloat)a;

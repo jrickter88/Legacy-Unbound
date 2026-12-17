@@ -22,7 +22,9 @@ disc is extracted (docs/pc64.md) and a GDL_DATA_VERIFY run of it (every
 value the run-time data fill would store matches the compiled one,
 docs/data-at-runtime.md), on a Mac the arm64 game build, its ctest, a
 headless run of it with the disc, its app and the updater on it
-(docs/macos.md), the state checks on a game build (rollback's snapshots,
+(docs/macos.md), on a Mac the Android APK on a headless emulator (its
+online features, Home and the screen off and back; docs/android.md), the
+state checks on a game build (rollback's snapshots,
 waits on the sound side, rollback itself), decomp untouched.
 One line per step, with its time; the full log goes to build/ci.log (grep
 it rather than reading it whole).
@@ -222,13 +224,20 @@ if not os.path.isdir(GH_SCRIPTS):
 
 
 def step_unit():
-    """Unit tests: the issue labeller and the contribution check (stdlib; they never connect)."""
+    """Unit tests: the issue labeller, the contribution check, the release-candidate gate's pure parts
+    (rc_check.py --self-test), the release replies' drafts (release_issues.py --self-test) (stdlib; they never connect)."""
     p = run([sys.executable, os.path.join(GH_SCRIPTS, "issue_labels.py"), "--self-test"])
     if p.returncode or "issue_labels: PASS" not in p.stdout:
         return "the issue labeller's self-test failed"
     p = run([sys.executable, os.path.join(GH_SCRIPTS, "contrib_check.py"), "--self-test"])
     if p.returncode or "contrib_check: PASS" not in p.stdout:
         return "the contribution check's self-test failed"
+    p = run([sys.executable, os.path.join(ROOT, "tools", "rc_check.py"), "--self-test"])
+    if p.returncode or "rc_check self-test: PASS" not in p.stdout:
+        return "the release-candidate gate's self-test failed"
+    p = run([sys.executable, os.path.join(ROOT, "tools", "release_issues.py"), "--self-test"])
+    if p.returncode or "release_issues self-test: PASS" not in p.stdout:
+        return "the release replies' self-test failed"
     return None
 
 
@@ -422,7 +431,7 @@ def step_switch():
                  # devkitA64's gcc writes C:/ paths into depfiles, which
                  # MSYS make reads as two targets.
                  "-DCMAKE_DEPENDS_USE_COMPILER=OFF",
-                 "-DPython3_EXECUTABLE=" + host(sys.executable)]
+                 "-DPython3_EXECUTABLE=" + host(sys.executable)] + REQUIRE_HTTP  # switch-curl
     build = ["--build", host(out), "--parallel", "4"]
     # A data stub at an address inside another object (a field read through
     # its own lbl_ extern) is a separate, zeroed copy on the Switch, which
@@ -495,10 +504,30 @@ def find_disc():
     return None
 
 
+# Configured into every game build CI makes for a platform that ships
+# (src/update/CMakeLists.txt): a build that would have no HTTP fails its
+# configure instead of shipping with no reports, codes, sync or updates.
+REQUIRE_HTTP = ["-DGDL_REQUIRE_HTTP=ON"]
+
+
+def net_check(exe, what):
+    """The game's own online features (tools/scripts/netcheck.py, docs/report.md,
+    "Tests"): exe sends a report, makes and redeems a one-off code, pushes,
+    pulls and pairs a sync key, and checks the release feed, against local
+    mocks of the report service and the feed. No disc. About 2 s."""
+    p = run([sys.executable, os.path.join(ROOT, "tools", "scripts", "netcheck.py"), "--exe", exe,
+             "--work", os.path.join(os.path.dirname(exe), "netcheck")])
+    if p.returncode:
+        fails = [l[5:] for l in (p.stdout or "").splitlines() if l.startswith("FAIL ")]
+        return "%s net check: %s" % (what, "; ".join(fails) if fails else "netcheck.py failed: see ci.log")
+    return None
+
+
 def step_pc64():
     """The Switch's game build for 64-bit Windows (GDL_GAME_C, docs/pc64.md):
     the decomp's C, stubs and src/game over the PC platform layer, in
-    build/ci-pc64. With the disc, a headless fixed-clock run of up to
+    build/ci-pc64, which must have HTTP (REQUIRE_HTTP) and reach the mock
+    report service and feed (net_check). With the disc, a headless fixed-clock run of up to
     PC64_FRAMES frames that must end the way gdl.nro would, not in a crash,
     a hang or the watchdog."""
     if not WINDOWS:
@@ -508,16 +537,22 @@ def step_pc64():
     if not b.cmake:
         return "no usable cmake (set CMAKE)"
     out = os.path.join(ROOT, "build", "ci-pc64")
-    if run([b.cmake, "-S", ROOT, "-B", out] + b.configure_args() + ["-DGDL_GAME_C=ON"]
+    if run([b.cmake, "-S", ROOT, "-B", out] + b.configure_args() + ["-DGDL_GAME_C=ON"] + REQUIRE_HTTP
            + DECOMP_ARGS).returncode:
         return "configure failed"
     if run([b.cmake, "--build", out, "--config", CONFIG, "--parallel", "4", "--target", "gdl",
             "gdl_game_link", "--", "/v:minimal", "/nologo"]).returncode:
         return "build failed"
+    why = net_check(os.path.join(out, CONFIG, "gdl.exe"), "pc64")  # WinHTTP
+    if why:
+        return why
     disc = find_disc()
     if not disc:
         log("pc64: no extracted disc; built, not run")
         return None
+    why = fight_check(os.path.join(out, CONFIG, "gdl.exe"), disc, os.path.join(out, "fighthash"))
+    if why:
+        return why
     work = os.path.join(out, "run")
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
@@ -570,11 +605,40 @@ def step_pc64():
     return None
 
 
+def menu_fit_check(exe, disc, work):
+    """GDL_MENU_FIT: the game, headless, measures every line its option
+    menus can show against the scroll on frame 60 (the font is loaded by
+    then) and exits 1 on an overflow, which it prints. None if all fit."""
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(os.path.join(work, "user"))
+    env = dict(os.environ, SDL_VIDEODRIVER="offscreen", SDL_AUDIODRIVER="dummy", GDL_HEADLESS="1",
+               GDL_DISC_DIR=disc, GDL_FIXED_CLOCK="1", GDL_MENU_FIT="60", GDL_FRAMES="600", GDL_WATCHDOG="30",
+               GDL_USER_DIR=os.path.join(work, "user"))
+    log("$ gdl GDL_MENU_FIT=60 (in %s)" % work)
+    try:
+        p = subprocess.run([exe], cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=120, text=True, errors="replace")
+    except subprocess.TimeoutExpired:
+        return "menu fit check hung for 120 s"
+    lines = [l for l in p.stdout.splitlines() if l.startswith("gdl: menu fit: ")]
+    log("\n".join(lines))
+    shutil.rmtree(work, ignore_errors=True)
+    if not any("lines measured" in l for l in lines):
+        return "menu fit check didn't run (exit %d): see ci.log" % p.returncode
+    if p.returncode:
+        over = [l[len("gdl: menu fit: "):] for l in lines if "lines measured" not in l]
+        return "menu text past the scroll: " + "; ".join(over[:3])
+    return None
+
+
 def step_mac():
     """The game build for arm64 macOS (GDL_GAME_C, docs/macos.md) in
-    build/ci-mac: build, ctest, with the disc a headless run of up to
+    build/ci-mac: build (the generated sources first, then nothing left
+    stale after it), with HTTP (REQUIRE_HTTP), ctest, no new call with no
+    prototype in the game's C (decl_check.py), the net check
+    (net_check), with the disc a headless run of up to
     PC64_FRAMES frames that must end as pc64's does (offscreen video: no
-    window), then package_macos.py's app, signed ad hoc and verified. The
+    window) and every menu line inside the scroll (menu_fit_check), then package_macos.py's app, signed ad hoc and verified. The
     launcher's carried upscaler models run on the macOS upscaler too."""
     if not MAC:
         return "skipped (macOS only)"
@@ -585,14 +649,41 @@ def step_mac():
     gen = ["-G", "Ninja"] if shutil.which("ninja") else []
     if run([cmake, "-S", ROOT, "-B", out] + gen + ["-DCMAKE_BUILD_TYPE=" + CONFIG, "-DGDL_GAME_C=ON",
             "-DGDL_DATA_AT_RUNTIME=ON", "-DGDL_FETCH_SDL2=ON", "-DPython3_EXECUTABLE=" + sys.executable]
-           + DECOMP_ARGS).returncode:
+           + REQUIRE_HTTP + DECOMP_ARGS).returncode:
         return "configure failed"
+    # The generated sources first, in a build of their own: Ninja decides
+    # what is stale before a build starts, so a unit gen_game.py rewrites
+    # in the same build (a patches.txt change) kept its old object until
+    # the next one. Then the build, after which nothing may be left to do.
+    if run([cmake, "--build", out, "--target", "gdl_gen"]).returncode:
+        return "build failed (gdl_gen)"
     if run([cmake, "--build", out, "--parallel"]).returncode:
         return "build failed"
+    if gen:
+        # A dry run always predicts the generator's declared byproduct
+        # (datarun_table.c) and the link after it; any other compile is a
+        # stale object.
+        left = [l for l in run(["ninja", "-C", out, "-n"]).stdout.splitlines()
+                if re.search(r"\] Building", l) and "datarun_table" not in l]
+        if left:
+            return "the build left stale objects (%d to build again, e.g. %s): see ci.log" % (
+                len(left), left[0].split("] ", 1)[-1])
     ctest = shutil.which("ctest", path=os.path.dirname(cmake)) or shutil.which("ctest") or "ctest"
     env = dict(os.environ, SDL_VIDEODRIVER="offscreen")
     if run([ctest, "--test-dir", out, "--output-on-failure", "--timeout", "300"], env=env).returncode:
         return "ctest failed"
+    # Calls with no prototype in the game's C (the decomp's MSVC-only
+    # declarations): a float passed as a double broke enemy hits (#348).
+    if gen:
+        p = run([sys.executable, os.path.join(ROOT, "tools", "scripts", "decl_check.py"), "--build", out])
+        if p.returncode:
+            fails = [l[5:] for l in (p.stdout or "").splitlines() if l.startswith("FAIL ")]
+            return "undeclared calls: " + ("; ".join(fails) if fails else "decl_check.py failed: see ci.log")
+    else:
+        log("mac: no Ninja; the undeclared-call check needs its compile database, skipped")
+    why = net_check(os.path.join(out, "gdl"), "mac")  # libcurl
+    if why:
+        return why
     # The macOS upscaler (realesrgan-ncnn-vulkan 20220424) loads the models
     # the launcher carries (launcher/models): the launcher fetches it into
     # a cache once, then upscales a test picture with each.
@@ -628,6 +719,11 @@ def step_mac():
             return "gdl (mac) exit %d: %s" % (rc, why.group(0) if why else "see ci.log")
         frames = re.findall(r"gdl: frame (\d+)", text)
         log("mac: stopped on %s after %s frames" % (PC64_STOPS[rc], frames[-1] if frames else "under 600"))
+        # Every menu line against the scroll, in the game's own font, at
+        # each aspect (src/game/menu_fit.c).
+        why = menu_fit_check(os.path.join(out, "gdl"), disc, os.path.join(out, "menu-fit"))
+        if why:
+            return why
         # Live input: virtual pads and keys against a pad script.
         p = run([sys.executable, os.path.join(ROOT, "tools", "scripts", "vpad_check.py"), "--exe",
                  os.path.join(out, "gdl"), "--disc", disc, "--work", os.path.join(out, "vpad-check")])
@@ -661,7 +757,8 @@ def step_state():
     """Rollback's snapshots, waits on the sound side and rollback itself
     (netstate_sync, waits_free_check, rollback_checks, rollback_load_check,
     mesh_check, chat_check, rollback_jitter_check, migration_check, relay_rate_check,
-    rollback_leave_check, best_host_check, rollback_queue_check) on this
+    rollback_leave_check, best_host_check, rollback_queue_check), and first
+    the game's real rules with damage on (gamecheck_check), on this
     machine's game build, with the disc. None of them is about the platform,
     so they run where STEP_HOSTS puts them."""
     exe = STATE_EXE.get(HOST)
@@ -676,11 +773,90 @@ def step_state():
     env = dict(os.environ, GDL_DISC_DIR=disc, GDL_FIXED_CLOCK="1", GDL_WATCHDOG="30")
     if HOST == "mac":
         env["SDL_VIDEODRIVER"] = "offscreen"  # no window, as the mac step's runs
-    return (netstate_sync(exe, work, env) or waits_free_check(exe, work, env) or rollback_checks(exe, work, env)
+    return (gamecheck_check(exe, work, env) or fight_check(exe, disc, os.path.join(work, "fighthash")) or netstate_sync(exe, work, env) or waits_free_check(exe, work, env)
+            or rollback_checks(exe, work, env)
             or rollback_load_check(exe, work, env) or mesh_check(exe, work, env) or chat_check(exe, work, env)
             or rollback_jitter_check(exe, work, env) or migration_check(exe, work, env)
             or relay_rate_check(exe, work, env) or rollback_leave_check(exe, work, env)
+            or rollback_drop_check(exe, work, env)
             or best_host_check(exe, work, env) or rollback_queue_check(exe, work, env))
+
+
+def fight_check(exe, disc, work):
+    """The same fight on every platform (tools/scripts/fighthash.py,
+    docs/statehash.md "The same fight everywhere"): gamecheck's fighting
+    route with damage on, a state hash every frame, 1,500 frames. Its
+    digest goes in build/fight-hash.txt. About 2 s."""
+    p = run([sys.executable, os.path.join(ROOT, "tools", "scripts", "fighthash.py"), "--exe", exe, "--disc", disc,
+             "--work", work])
+    m = re.search(r"fight-hash ([0-9a-f]{64})", p.stdout or "")
+    if p.returncode or not m:
+        fails = [l[5:] for l in (p.stdout or "").splitlines() if l.startswith("FAIL ")]
+        return "fight hash: " + ("; ".join(fails) if fails else "fighthash.py failed: see ci.log")
+    mine = m.group(1)
+    with open(os.path.join(ROOT, ci_status.FIGHT_HASH), "w", encoding="ascii") as f:
+        f.write(mine + "\n")
+    log("fight hash: %s" % mine)
+    return None
+
+
+def gamecheck_check(exe, work, env):
+    """The game's real rules with damage on (tools/scripts/gamecheck.py,
+    docs/statehash.md, "Real rules"): every other state check sets
+    GDL_NO_DAMAGE=1. Into A1, 2,400 frames each: one player standing still
+    (enemies attack, hit and hurt player 1, who dies and is put back in
+    play), one fighting (the player's blows land, enemies hit back), one
+    walking to a gem (the pickups count and the crystals go up), whose
+    save, and one in v0.9.5's format, the game reads back after a
+    relaunch. Then the check's own check: with GDL_NO_DAMAGE=1, idle and
+    fight must fail on player 1's damage. About 6 s on the Mac."""
+    script = os.path.join(ROOT, "tools", "scripts", "gamecheck.py")
+    p = run([sys.executable, script, "--exe", exe, "--disc", env["GDL_DISC_DIR"], "--work",
+             os.path.join(work, "gamecheck")])
+    if p.returncode:
+        fails = [l[5:] for l in (p.stdout or "").splitlines() if l.startswith("FAIL ")]
+        return "game rules: " + ("; ".join(fails) if fails else "gamecheck.py failed: see ci.log")
+    p = run([sys.executable, script, "--exe", exe, "--disc", env["GDL_DISC_DIR"], "--no-damage", "--work",
+             os.path.join(work, "gamecheck-nodamage")])
+    if p.returncode:
+        return "game rules: with damage off the check still passed (gamecheck.py --no-damage): see ci.log"
+    return None
+
+
+def step_android():
+    """The Android app (docs/android.md, "CI"): the debug APK
+    (android.py build), then on a headless emulator of its own
+    (android_ci.py: the gdl35 AVD, its own port, shut down at the end, a
+    device also on adb never touched) the game's online features through
+    Android's HTTP against the mocks here (netcheck.py --android) and,
+    with the disc, Home and back and the screen off and on, three times
+    each (android_lifecycle.py: the game backgrounds and comes back, its
+    frames go on and its picture isn't black), and gamecheck.py's fighting
+    run with damage on, and back to the start screen after a netplay
+    session (android_netplay_restart.py, the host build/ci-mac/gdl, joined
+    through the emulator's alias for the Mac, 10.0.2.2, or
+    GDL_ANDROID_EMU_HOST). About
+    6 min warm. Skipped
+    without the Android SDK's emulator."""
+    if not MAC:
+        return "skipped (macOS only)"
+    sdk = next((d for d in (os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"),
+                            os.path.expanduser("~/Library/Android/sdk"), "/opt/homebrew/share/android-commandlinetools")
+                if d and os.path.isfile(os.path.join(d, "emulator", "emulator"))), None)
+    if not sdk:
+        return "skipped (no Android SDK with the emulator; docs/android.md)"
+    scripts = os.path.join(ROOT, "tools", "scripts")
+    if run([sys.executable, os.path.join(scripts, "android.py"), "build"]).returncode:
+        return "android.py build failed: see ci.log"
+    # The emulator's own alias for the Mac (Android's emulator networking).
+    emu_host = os.environ.get("GDL_ANDROID_EMU_HOST") or "10.0.2.2"
+    p = run([sys.executable, os.path.join(scripts, "android_ci.py"), "--work",
+             os.path.join(ROOT, "build", "android-ci"), "--host-exe", os.path.join(ROOT, "build", "ci-mac", "gdl"),
+             "--emu-host", emu_host])
+    if p.returncode:
+        fails = [l[5:] for l in (p.stdout or "").splitlines() if l.startswith("FAIL ")]
+        return "android: " + ("; ".join(dict.fromkeys(fails)) if fails else "android_ci.py failed: see ci.log")
+    return None
 
 
 def relay_rate_check(exe, work, env):
@@ -1143,6 +1319,33 @@ ROLLBACK_LEAVE_AT = 1100
 ROLLBACK_LEAVE_RTT = 160
 
 
+def rollback_drop_check(exe, work, env):
+    """A joiner goes silent and the host drops it at its timeout, rollback
+    on (about 25 s). The drop's presence was found wrong at a disc seek's
+    barrier, the go-back's restore seeked the open disc files back, and that
+    seek's barrier went back again, until the host's stack ran out (a Mac
+    host, online and on a LAN). The host must play on to its frame limit."""
+    net = os.path.join(ROOT, "tools", "scripts", "netrun.py")
+    runs = os.path.join(ROOT, "scratch", "runs", "ci-drop")
+    p = run([sys.executable, net, "ci-drop", "--frames", "1500", "--joiners", "1", "--no-ref",
+             "--exe", exe, "--disc", env["GDL_DISC_DIR"], "--timeout", "150",
+             "--host-extra", "GDL_NET_TIMEOUT=6", "--join-extra", "GDL_NET_CUT=440:30000"])
+    try:
+        with open(os.path.join(runs, "host", "gdl.log"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return "rollback drop: the host left no log"
+    if "rollback in this session" not in text:
+        return "rollback drop: the session didn't run rollback"
+    if not re.search(r"player 2 dropped: nothing heard", text):
+        return "rollback drop: the host never dropped the silent joiner"
+    if "gdl: crash:" in text or "'host': 0" not in p.stdout:
+        return "rollback drop: the host didn't play on after dropping the joiner"
+    if "stop: frame limit" not in text:
+        return "rollback drop: the host stopped before its frame limit"
+    return None
+
+
 def rollback_leave_check(exe, work, env):
     """A player leaves mid-game (docs/rollback.md, "Checks"). A frame not
     final yet runs with the last final frame's players (rollback.c's
@@ -1495,11 +1698,11 @@ def step_decomp_clean():
 # so a new folder is safe until someone adds a rule for it. ALWAYS steps run
 # on every change. --full ignores the map. When in doubt, use ALL.
 STEPS = ("guard", "lint", "unit", "gen", "datarun", "server", "build", "test", "bits",
-         "switch", "pc64", "mac", "state", "decomp")
+         "switch", "pc64", "mac", "state", "android", "decomp")
 ALL = frozenset(STEPS)
 ALWAYS = frozenset({"guard", "lint", "unit", "decomp"})
 PC = frozenset({"build", "test", "bits"})        # the Win32 reference build and its ctest
-GAME = frozenset({"switch", "pc64", "mac", "state", "gen", "datarun"})   # the decomp's C as a game
+GAME = frozenset({"switch", "pc64", "mac", "state", "android", "gen", "datarun"})   # the decomp's C as a game
 
 # Which machine runs a step; a step not listed runs on both. Each machine
 # posts its own status, and merging needs both (tools/ci_contexts.txt), so
@@ -1515,6 +1718,7 @@ STEP_HOSTS = {
     "server": "pc",                              # Go is on the PC
     "gen": "mac", "datarun": "mac",
     "mac": "mac",                                # the arm64 game build and its app
+    "android": "mac",                            # the APK on a headless emulator
 }
 
 
@@ -1547,6 +1751,9 @@ PATH_STEPS = [
     # patches and data overrides feed gen_game.py.
     ("src/game/win_crash.c", frozenset({"pc64"})),
     ("src/game/mac_crash.c", frozenset({"mac"})),
+    ("src/game/android_crash.c", frozenset({"android"})),
+    # The Android app's own Java, manifest and Gradle files.
+    ("android/*", frozenset({"android"})),
     ("src/game/*", GAME),
     # Everything else (CMake, include/, src/platform, launcher/, which the
     # game's start screen also builds, src/update, the decomp
@@ -1628,6 +1835,8 @@ def main():
                     help="skip the 64-bit Windows game build (GDL_GAME_C) and its run")
     ap.add_argument("--no-mac", action="store_true",
                     help="skip the arm64 macOS game build (GDL_GAME_C), its run and its app")
+    ap.add_argument("--no-android", action="store_true",
+                    help="skip the Android APK and its emulator checks")
     ap.add_argument("--full", action="store_true",
                     help="run every step, not only those the changed paths need (PATH_STEPS)")
     args = ap.parse_args()
@@ -1655,6 +1864,8 @@ def main():
             steps.append(("mac", step_mac))
         if not (args.no_pc64 if WINDOWS else args.no_mac) and not args.functional_c:
             steps.append(("state", step_state))
+        if MAC and not args.no_android and not args.functional_c:
+            steps.append(("android", step_android))
     steps.append(("decomp", step_decomp_clean))
     elsewhere = [n for n, _ in steps if not on_this_host(n)]
     steps = [(n, fn) for n, fn in steps if on_this_host(n)]

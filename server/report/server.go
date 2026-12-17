@@ -6,6 +6,10 @@ package main
 //
 //	GET  /v1/challenge  {"challenge","bits","expires"}
 //	POST /v1/report     X-LU-Challenge, X-LU-Nonce; body: a bundle -> {"code"}
+//	GET  /v1/info       {"platforms","version","reports","sync"}: what a report
+//	                    must name (bundle.go's Platforms and version rule), and
+//	                    whether reports and cross-save are on; read by
+//	                    tools/rc_check.py before a release
 //
 // A report goes through, in order: the address's limits, a free upload
 // slot, the challenge and its proof of work, the body read to at most 2 MB,
@@ -18,6 +22,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -75,6 +80,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/join/") && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		s.join(w, r) // invite links: not reports, so on while reports are off
+	case r.URL.Path == "/v1/info" && r.Method == http.MethodGet:
+		s.info(w) // on while reports are off: it says so
 	case r.URL.Path == "/v1/challenge" && r.Method == http.MethodGet:
 		// The same proof of work for reports and cross-save uploads.
 		if !s.Enabled() && (s.Sync == nil || !s.Sync.Enabled()) {
@@ -94,6 +101,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		fail(w, 404, "not found")
 	}
+}
+
+// info: the rules a release's reports must meet, read-only.
+func (s *Server) info(w http.ResponseWriter) {
+	plats := make([]string, 0, len(Platforms))
+	for p := range Platforms {
+		plats = append(plats, p)
+	}
+	sort.Strings(plats)
+	reply(w, 200, map[string]any{"platforms": plats, "version": versionRE.String(), "reports": s.Enabled(),
+		"sync": s.Sync != nil && s.Sync.Enabled()})
 }
 
 func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {

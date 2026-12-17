@@ -10,6 +10,10 @@ next one, used only for the update test (`0.9.1`). Every build below is
 configured with `-DGDL_DATA_AT_RUNTIME=ON` and `-DGDL_VERSION=X`
 (docs/data-at-runtime.md), from the same commit.
 
+[release-checklist.md](release-checklist.md) has what comes around this, for
+every release: the docs review before the export, the release notes' format,
+the device checks, and the replies after publishing.
+
 ## Where each platform is built
 
 | Platform | Built on | Packaged as | Taken to the PC |
@@ -46,6 +50,7 @@ configure line plus `-DGDL_DATA_AT_RUNTIME=ON -DGDL_VERSION=X`, into
 
 ```sh
 python3 tools/scripts/linux_sysroot.py --configure ~/gdl-linux/build-rel -- -DGDL_VERSION=X
+PATH=~/gdl-linux/sysroot/usr/bin:$PATH cmake --build ~/gdl-linux/build-rel --target gdl_gen
 PATH=~/gdl-linux/sysroot/usr/bin:$PATH cmake --build ~/gdl-linux/build-rel -j8
 python3 tools/scripts/package_linux.py --build ~/gdl-linux/build-rel --out ~/gdl-linux/dist
 ```
@@ -56,6 +61,7 @@ python3 tools/scripts/package_linux.py --build ~/gdl-linux/build-rel --out ~/gdl
 cmake -S . -B build/macr -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGDL_GAME_C=ON \
   -DGDL_DATA_AT_RUNTIME=ON -DGDL_FETCH_SDL2=ON -DGDL_VERSION=X \
   -DPython3_EXECUTABLE=<venv>/bin/python3
+ninja -C build/macr gdl_gen
 ninja -C build/macr
 python3 tools/scripts/package_macos.py --build build/macr --out build/macr/dist
 ```
@@ -77,6 +83,15 @@ dwarfdump --uuid build/macr/dist/gdl-launcher.dSYM "<app>/Contents/MacOS/gdl-lau
 
 Each pair of UUIDs must match. The dSYMs stay private, like the PDBs:
 never attach them to a release or ship them in the zip.
+
+The Ninja builds (Mac, Linux) run the generator (`gdl_gen`) on its own
+first: in the same build, a unit it rewrote after a `src/game/patches.txt`
+change kept its old object (docs/build.md, "One build after a patch"), and a
+folder rebuilt between release candidates would ship it. So a Mac or Linux
+release build either starts from a clean build folder or runs
+`cmake --build <dir> --target gdl_gen` first, every time. MSBuild (the PC)
+and Make (the Switch) check each target's sources when it builds, after the
+generator, so they need no such step.
 
 Both packagers refuse a build without `GDL_DATA_AT_RUNTIME`. Copy the Mac
 zip and the two dSYM zips to the PC, and unzip the dSYMs there for
@@ -108,7 +123,8 @@ The id is in the last release's build folder
 (`src/platform/xdk/xapi/*.vcxproj` or `CMakeCache.txt`'s configure line)
 or in its `gdl.exe` (`grep -a -o '[0-9a-f]\{10\}/[0-9a-f]\{10\}'`). Then
 check a session with one console on each version, both ways round.
-0.9.5 kept 0.9.4's `b4c284d878/7a1af0940e`.
+0.9.5 kept 0.9.4's `b4c284d878/7a1af0940e`; 0.9.6 takes its own, so it doesn't
+play with 0.9.5 or older.
 
 ## 2. Stage and check (the PC)
 
@@ -250,7 +266,82 @@ because the mock's redirect names `localhost`, which WinHTTP tries over
 IPv6 first while the mock listens on 127.0.0.1. GitHub's downloads don't
 have this.
 
-## 6. After the dry run
+## 6. The release-candidate gate
+
+`tools/rc_check.py` checks the staged files themselves, what `--publish`
+would upload, on the PC and on the Mac (a copy of `build/release/X`), at
+the release commit:
+
+```sh
+python3 tools/rc_check.py --staged build/release/X --version X --disc <disc> --post
+```
+
+- **a, the asset set**: SHA256SUMS lists and matches every file, only
+  allow-listed names, every name an updater fetches is there (read from the
+  updaters' sources), and none the previous release had is missing.
+- **b, versions**: every game binary in every asset carries `GDL_VERSION=X`
+  and the same net id. Keeping the previous release's id fails when what
+  the consoles must agree on changed since that release's tag: the
+  decomp's code, the game code in src/game (not the start screen, crash
+  reports or entry.c), netplay's protocol (net.c, net_wire, net_sim,
+  net_chat, gdl_net*.h) or the character records that cross the network
+  (savestore, charrec); comment-only changes don't count (`SIM` in
+  rc_check.py). Other shared files that changed are listed. A new id when
+  none of it changed is a warning ("Playing with the last release",
+  above). `--net-id-reviewed` turns the failure into a warning once the
+  owner has decided.
+- **c, a clean first run** of this machine's asset (the Mac app; gdl.exe on
+  the PC) in an empty folder with an empty user folder: A1 to frame 1800
+  as version X, the fighting run's rules (tools/scripts/gamecheck.py, once
+  it's on main), the online features against the mock service as version
+  X (netcheck.py), and with no disc or a VIDEO_TS-only one, exit 71 with
+  the reason in the log.
+- **e, on the Mac**: the APK's signer is the previous release's
+  (apksigner), or installs over it fail.
+- **d, the update**: the previous release's own launcher (the Mac app's,
+  or the Windows zip's) updates itself to the staged files through a mock
+  feed (`update_mock_server.py`), with a save and settings planted: the
+  new game is in place, the planted files untouched, and it starts. On
+  the Mac, Android as well on an emulator of its own (port 5586): the
+  previous release's APK installed and started, a save planted with `adb
+  root`, then the staged APK installed over it as Android's installer
+  does after the in-app download (a higher versionCode, the data and save
+  kept, the new version starts). It needs the staged APK to be
+  release-signed, so it first runs on a real release's staging; until it
+  has passed once there, and for the in-app download and prompts it
+  can't drive (a release APK fetches its feed over HTTPS only, from its
+  private gdl.ini), the device checklist keeps the in-app update.
+- **f, online**: the RC hosts a LAN game and the previous release joins
+  (`netrun.py --join-exe`): the same net id plays the same game, another
+  gets the clean "another build" refusal.
+- **g, the live report service**: `GET /v1/info` on the clients' default
+  service lists the platforms and version rule it takes; this release's
+  must pass. Until the route is deployed (server/report, the owner's
+  step), a loud WARN says what to check by hand.
+
+The previous release is the public repository's latest, downloaded
+read-only into `build/rc-check/<tag>`. `--post` sets `rc-check` (the PC)
+or `rc-check-mac` (the Mac) on the commit, success or failure, with the
+SHA256SUMS digest. `release.py --publish` refuses unless both are
+successes for this staging's digest; `--skip-rc-check` publishes anyway
+with a warning, an emergency only and the owner's call. Then the device
+checks in [release-checklist.md](release-checklist.md), which no machine
+can do.
+
+## Issues and pull requests
+
+A commit that fixes a public Legacy-Unbound issue says so on a line of its
+message: `Legacy-Unbound issue #N` (one line each). A pull request brought
+in with `tools/publish/import_pr.py` already ends with
+`Legacy-Unbound PR #N`. The older forms, `(issue #N)` in a subject and
+`Legacy-Unbound issue N`, are read too. release.py's staging (unless
+`--no-replies`) runs `tools/release_issues.py`, which lists every issue
+and pull request named since the previous release's tag and drafts a reply
+for each in `build/release-replies/<version>/`; posting the replies and
+closing the issues is the checklist's "After publishing"
+(release-checklist.md).
+
+## 7. After the dry run
 
 - Remove the scratch installs, user folders and mock logs; keep
   `build/release/X` and `build/symbols/X`.

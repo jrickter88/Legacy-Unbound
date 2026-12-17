@@ -5,6 +5,7 @@
 #include "xdk/xapi.h"
 
 #include <SDL.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "check.h"
@@ -74,25 +75,38 @@ static int live_run(void)
     CHECK_EQ(timeKillEvent(id), TIMERR_NOERROR);
 
     /* GDL_FRAME_SLEEP: MBEndFrame's wait for 34 ticks, as patched. The
-     * count still reaches the target, never more than a few ms late, and
-     * on a PC, Mac or Linux most of the wait went in sleeps. */
+     * count still reaches the target, never early, and on a PC, Mac or
+     * Linux most of the wait went in sleeps: every try. Never more than a
+     * few ms late: a CI machine running other builds can wake a sleep late
+     * now and then (once 10+ ms on the PC), so each frame has up to five
+     * tries and one in time is enough. A wait that is late every time, the
+     * bug this guards, still fails. */
     for (int frame = 0; frame < 3; frame++) {
-        uint64_t n0, n1, slept0, slept1, margin, t0;
-        DWORD start = GetTickCount(), target = start + 34, t;
+        DWORD best = 0xFFFFFFFFu;
 
-        gdl_timer_sleep_stats(&n0, &slept0, &margin);
-        t0 = gdl_clock_us();
-        gdl_timer_frame_wait(target);
-        do
-            t = GetTickCount();
-        while (t - start < 34);
-        gdl_timer_sleep_stats(&n1, &slept1, &margin);
-        CHECK(t - target < 10); /* a busy test machine may wake late */
-        CHECK(gdl_clock_us() - t0 >= 33000u);
+        for (int attempt = 0; attempt < 5 && best >= 10; attempt++) {
+            uint64_t n0, n1, slept0, slept1, margin, t0;
+            DWORD start = GetTickCount(), target = start + 34, t;
+
+            gdl_timer_sleep_stats(&n0, &slept0, &margin);
+            t0 = gdl_clock_us();
+            gdl_timer_frame_wait(target);
+            do
+                t = GetTickCount();
+            while (t - start < 34);
+            gdl_timer_sleep_stats(&n1, &slept1, &margin);
+            CHECK(gdl_clock_us() - t0 >= 33000u);
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
-        CHECK(n1 > n0);
-        CHECK(slept1 - slept0 >= 20000u);
+            CHECK(n1 > n0);
+            CHECK(slept1 - slept0 >= 20000u);
 #endif
+            if (t - target < best)
+                best = t - target;
+            if (t - target >= 10)
+                printf("xapi_timer_live: frame %d try %d woke %lu ms late\n", frame, attempt,
+                       (unsigned long)(t - target));
+        }
+        CHECK(best < 10); /* late on all five tries: the wait itself is late */
     }
     SDL_Quit();
     return check_result("xapi_timer_live");

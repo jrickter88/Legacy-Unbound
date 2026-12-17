@@ -37,12 +37,46 @@ void gdl_nx_memory(uint64_t *used, uint64_t *total); /* nx_init.c */
 int gdl_xbox_main(void);
 void gdl_watchdog_start(void); /* watchdog.c: GDL_WATCHDOG */
 void gdl_player_watch(unsigned long long frame); /* player_watch.c: GDL_PLAYERS */
+void gdl_gamecheck_frame(unsigned long long frame); /* gamecheck.c: GDL_GAMECHECK */
 void gdl_trailer_bot_init(void);                 /* trailer_bot.c: GDL_BOT */
 void gdl_statehash_frame(uint64_t frame); /* statehash.c: GDL_STATEHASH */
 void gdl_rollback_frame(uint64_t frame); /* rollback.c: GDL_ROLLBACK_SIM */
 void gdl_rollback_init(void);
 uint64_t gdl_statehash_now(void);         /* statehash.c: netplay's desync check */
 void gdl_statehash_write_dump(const char *path, uint64_t frame); /* statehash.c */
+
+/* The game's own (decomp: controls.c, player.c). */
+extern int active_players;
+extern int controller_lost;
+void inactivate_player(int num);
+extern int gdl_frame_replaying; /* platform.c: a rollback replay's frame */
+
+/* A player who left a netplay session (BACK and START held, or dropped at
+ * the timeout) leaves the game as one who quits (inactivate_player: the
+ * character out of the level, the port no longer active), at the frame end
+ * where the session's presence first lacks them: the same frame on every
+ * console, a rollback replay's too, and before rollback's save of that
+ * frame. The game only asks for a controller back (message.c's "Please
+ * reconnect the controller", which holds the whole game) for an active
+ * player's port; before this every console stopped there and waited for a
+ * pad that would never come (Legacy-Unbound issue 7). A pad unplugged with
+ * no session still gets the prompt, as on the Xbox. */
+static void players_left(void)
+{
+    unsigned m = gdl_pad_left;
+
+    gdl_pad_left = 0;
+    for (int i = 0; i < 4; i++) {
+        if (!(m & (1u << i)) || !(active_players & (1 << i)))
+            continue;
+        if (!gdl_frame_replaying) {
+            printf("gdl: player %d left the game (frame %llu)\n", i + 1, (unsigned long long)gdl_clock_frame());
+            fflush(stdout);
+        }
+        inactivate_player(i);
+        controller_lost &= ~(1 << i);
+    }
+}
 
 /* After every frame (gdl_platform_end_frame): a progress line every 600
  * frames, and GDL_FRAMES stops the run there with exit code 0, so headless
@@ -51,6 +85,7 @@ void gdl_statehash_write_dump(const char *path, uint64_t frame); /* statehash.c 
  * smoke test's GDL_SMOKE_CRASH, in the game). */
 static Uint64 start_ms;
 static uint64_t crash_frame;
+static uint64_t menu_fit_frame; /* GDL_MENU_FIT: menu_fit.c's check */
 
 /* GDL_SHOT=N[,M...]: frame N's back buffer as shot-<N>.ppm in the working
  * directory, at the internal resolution, as the boot path's GDL_SHOT
@@ -231,9 +266,15 @@ static void on_frame(void)
         fflush(stdout);
         *(volatile int *)(uintptr_t)8 = 0;
     }
+    if (menu_fit_frame && f == menu_fit_frame) {
+        int gdl_menu_fit_check(void); /* menu_fit.c */
+        exit(gdl_menu_fit_check());
+    }
     gdl_player_watch(f);
+    gdl_gamecheck_frame(f);
     gdl_trailer_bot_init();
     shot(f);
+    players_left();
     gdl_netstate_frame(f);
     gdl_rollback_frame(f);
     gdl_statehash_frame(f);
@@ -285,9 +326,14 @@ int gdl_game_main(int argc, char **argv)
 #elif defined(__SWITCH__)
     gdl_run_prune(); /* the newest crash and desync reports (gdl_run.h) */
 #endif
+    if (getenv("GDL_NETCHECK") && *getenv("GDL_NETCHECK")) {
+        int gdl_netcheck_run(const char *url); /* netcheck.c: CI's net reach check */
+        return gdl_netcheck_run(getenv("GDL_NETCHECK"));
+    }
     gdl_watchdog_start();
     start_ms = SDL_GetTicks64();
     crash_frame = getenv("GDL_CRASH_TEST") ? strtoull(getenv("GDL_CRASH_TEST"), NULL, 0) : 0;
+    menu_fit_frame = getenv("GDL_MENU_FIT") ? strtoull(getenv("GDL_MENU_FIT"), NULL, 0) : 0;
     gdl_frame_hook = on_frame;
     gdl_netstate_init(); /* GDL_NETSTATE_BENCH (netstate.c) */
     gdl_rollback_init(); /* GDL_ROLLBACK (rollback.c), before a session's lobby */

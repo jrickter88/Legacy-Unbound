@@ -1,0 +1,17 @@
+# The decomp's calls with no prototype on compilers that aren't MSVC,
+# known and safe (tools/scripts/decl_check.py; docs/build.md, "Undeclared
+# calls"). An undeclared call in C passes each argument as itself (ints,
+# pointers) but a float as a double, and reads the result as an int, so it
+# is safe only when no argument is a float and the result is int, void or
+# unused. Each line is "<kind> <name>"; a new finding not listed here fails
+# CI. Checked against the decomp at the pin of 2026-12-16 (after #348).
+
+implicit-function-declaration DeadEnd           # enemy.31.c: (int, int), void; the MSVC-only declaration is an inline static
+implicit-function-declaration ItemVisible       # items.*.c: (struct item *), int
+implicit-function-declaration init_credits      # attract.3.c: (void), void
+implicit-function-declaration init_flyby        # attract.3.c: (void), void
+implicit-function-declaration init_movie        # attract.3.c: (int, int), int
+implicit-function-declaration init_screen2d     # attract.3.c: (int, int), int, result unused
+implicit-function-declaration init_titlescreen  # attract.3.c: (void), void
+implicit-function-declaration memset            # enemy.2.c: (pointer, int, size), result unused
+implicit-function-declaration stricmp           # btext.c, items.*.c: (const char *, const char *), int

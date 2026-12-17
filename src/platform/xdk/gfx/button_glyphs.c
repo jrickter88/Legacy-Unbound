@@ -14,10 +14,12 @@
  * own palette gives it, so a wrong guess about which hash is which can't
  * swap two letters.
  *
- * [controller] glyphs (GDL_GLYPHS): switch or xbox. The Switch
- * build shows Switch buttons, the others the original pictures. */
+ * [controller] glyphs (GDL_GLYPHS): switch, xbox or auto (the letters on
+ * the pad in hand, gdl_pad_layout.h). The Switch build shows Switch
+ * buttons, Android goes by the pad, the others show the original pictures. */
 #include "d3d_internal.h"
 #include "gdl_buttons.h"
+#include "gdl_pad_layout.h"
 #include "gdl_platform.h"
 
 #include <math.h>
@@ -50,8 +52,7 @@ int gdl_button_glyphs_on(void)
     if (mode < 0) {
         /* The default when gdl.ini doesn't say (yet): the Switch's first
          * run, or one whose gdl.ini couldn't be written, showed Xbox buttons. */
-        const char *v = gdl_setting_or_default("GDL_GLYPHS");
-        mode = v && (v[0] == 's' || v[0] == 'S');
+        mode = gdl_glyphs_switch();
     }
     return mode;
 }

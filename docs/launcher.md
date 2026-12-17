@@ -27,8 +27,10 @@ The Win32 build puts it at the top of the build folder, next to `boot/`:
   If the game files or the build are missing, it says what to do instead.
 - **Graphics** edits the `[video]` and `[audio]` settings: display (window
   or fullscreen), window size, picture shape (4:3 or widescreen), vsync,
-  internal resolution, filter and volume. Changes are saved as they are
-  made; the game reads them at its next start. "FOR THIS PC" marks the
+  frame rate (60 fps, a frame drawn between each two of the game's, or the
+  original 30), internal resolution (shown as real pixels for the screen, up to that
+  screen's cap: docs/pc-settings.md, "Caps per device"), filter and
+  volume. Changes are saved as they are made; the game reads them at its next start. "FOR THIS PC" marks the
   choice that suits the screen and graphics card, and "Use the settings for
   this PC" applies all of them. The first run does that once, by itself.
 - **Controls** edits player 1's keys (click a key, then press the new one;

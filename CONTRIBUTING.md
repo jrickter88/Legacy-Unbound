@@ -27,32 +27,32 @@ Security problems (the online server, the report service, online play): see
 
 ## Pull requests
 
-### What we take
+### What I take
 
 - Bug fixes and platform fixes (Windows, Linux and the Steam Deck, the Mac,
-  the Switch).
+  the Switch, Android).
 - Performance work.
 - The launcher.
 - Accessibility.
 - Documentation.
 
 A big feature, or anything that changes online play (the network code, the
-relay server, the protocol), needs an issue first, so we can agree on the
-shape before you spend the time. The CI and the repository's own setup
+relay server, the protocol), needs an issue first, so you and I can
+agree on the shape before you spend the time. The CI and the repository's own setup
 (`.github/`, `tools/hooks/`), the licence files, the updater's release
 download and the network protocol version are changed by the maintainers
 only; open an issue for those.
 
 ### How a pull request lands
 
-We don't press Merge on GitHub. This repository is published from the
+I don't press Merge on GitHub. This repository is published from the
 maintainers' tree, so an accepted pull request is brought in there, tested
-on the platforms we have, and shows up on `main` in the next update, with
+on the platforms I have, and shows up on `main` in the next update, with
 you credited as co-author of that commit. Your pull request is then closed
-with a link to it. Until then we may ask questions or for changes on the
+with a link to it. Until then I may ask questions or for changes on the
 pull request, as usual.
 
-If `main` moves on and your change no longer applies, we'll ask you to
+If `main` moves on and your change no longer applies, I'll ask you to
 rebase it.
 
 ### Before you open one
@@ -75,7 +75,7 @@ rebase it.
 The checks on a pull request are the guard, a contribution check
 (sign-off, no binary files, nothing under `assets/`, none of the
 maintainer-only paths) and a Linux build with its tests. None of them has
-the game's files, so tests that need the disc run on our side after the
+the game's files, so tests that need the disc run on my side after the
 change is brought in.
 
 ## The rules

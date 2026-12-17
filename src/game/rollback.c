@@ -448,6 +448,8 @@ int gdl_netstate_tracked(void); /* netstate.c */
 int gdl_netstate_undo(void);    /* netstate.c */
 void gdl_mb_rewalk(void);       /* patches.txt, mb_main.cpp */
 
+static int restoring; /* go_back is restoring a slot: no barrier */
+
 static int go_back(uint64_t f, uint64_t upto)
 {
     uint64_t back = pending - 1, oldest = f > GDL_NET_RING - 2 ? f - (GDL_NET_RING - 2) : 0, g;
@@ -461,6 +463,12 @@ static int go_back(uint64_t f, uint64_t upto)
      * page still taken for unwritten would keep this timeline's bytes. */
     gdl_netstate_dsave(GDL_NET_RING - 1, 0);
 
+    /* A restore puts the open disc files back where they were (fakelib's
+     * gdl_fd_sim_state), and file.c's seeks are barriers: one in here went
+     * back again before this go-back had its state, and again inside that,
+     * until the stack ran out (a Mac host online, a joiner dropped at the
+     * timeout). No barrier runs while a restore does. */
+    restoring = 1;
     for (; back >= first_frame && back > oldest; back--) {
         if (gdl_netstate_dslot_frame((int)(back % (GDL_NET_RING - 1))) == back &&
             gdl_netstate_drestore((int)(back % (GDL_NET_RING - 1)), 0) == 0) {
@@ -470,6 +478,7 @@ static int go_back(uint64_t f, uint64_t upto)
         if (saved_at[back % HIST] == back + 1)
             gone++;
     }
+    restoring = 0;
     if (!ok) {
         refused++;
         lost++;
@@ -541,7 +550,7 @@ static void barrier(void)
 {
     uint64_t c = gdl_clock_frame() + 1, upto = c, now_known, g;
 
-    if (!on || !first_frame || replay_to || !gdl_rollback_top_set)
+    if (!on || !first_frame || replay_to || restoring || !gdl_rollback_top_set)
         return;
     if (!predicting) {
         /* Out of gameplay the pads are the real ones, but the first frame

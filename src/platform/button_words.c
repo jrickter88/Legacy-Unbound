@@ -1,6 +1,7 @@
 /* The word START in the game's text, as the Switch's + button: PLUS
  * (include/gdl_button_words.h). */
 #include "gdl_button_words.h"
+#include "gdl_pad_layout.h"
 #include "gdl_platform.h"
 
 #include <ctype.h>
@@ -13,8 +14,7 @@ int gdl_button_words_on(void)
 {
     if (mode < 0) {
         /* The same setting as the button pictures: one choice of controller. */
-        const char *v = gdl_setting_or_default("GDL_GLYPHS");
-        mode = v && (v[0] == 's' || v[0] == 'S');
+        mode = gdl_glyphs_switch();
     }
     return mode;
 }

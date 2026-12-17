@@ -48,6 +48,7 @@ typedef int sock_t;
 #include "gdl_server.h"
 #include "net_chat.h"
 #include "net_log.h"
+#include "net_resume.h"
 #include "net_sim.h"
 #include "net_wire.h"
 #include "savestore.h"
@@ -509,6 +510,116 @@ static unsigned swap_place(unsigned x)
     return x == host_place ? 0 : x == 0 ? host_place : x;
 }
 static uint64_t room_key;
+#define RESUME_FOR_US 300000000ull
+#define RESUME_HELLO_TAG 0xA7
+static uint8_t resume_token[PORTS][GDL_RESUME_BYTES];
+static uint64_t resume_until[PORTS];
+static uint8_t resume_local[GDL_RESUME_BYTES];
+static uint64_t resume_local_key; /* the room resume_local was loaded for */
+
+/* Use an OS random source or leave rejoining disabled; never fall back to
+ * the game RNG. The local prototype supports Windows and Unix desktop. */
+#ifdef __SWITCH__
+int gdl_nx_random(void *out, size_t n); /* src/platform/switch/nx_init.c */
+#endif
+
+static int resume_random(uint8_t out[GDL_RESUME_BYTES])
+{
+#ifdef _WIN32
+    typedef BOOLEAN (WINAPI *RandomFn)(PVOID, ULONG);
+    HMODULE dll = LoadLibraryExW(L"advapi32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    RandomFn fn = dll ? (RandomFn)GetProcAddress(dll, "SystemFunction036") : NULL;
+    int ok = fn && fn(out, GDL_RESUME_BYTES);
+    if (dll)
+        FreeLibrary(dll);
+    return ok;
+#elif defined(__SWITCH__)
+    return gdl_nx_random(out, GDL_RESUME_BYTES);
+#else
+    int fd = open("/dev/urandom", O_RDONLY), at = 0;
+    if (fd < 0)
+        return 0;
+    while (at < GDL_RESUME_BYTES) {
+        ssize_t n = read(fd, out + at, (size_t)(GDL_RESUME_BYTES - at));
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        at += (int)n;
+    }
+    close(fd);
+    return at == GDL_RESUME_BYTES;
+#endif
+}
+
+/* The random token is unique to this room and profile, and survives a
+ * restart. Use the normal private profile folder, never the game's saves
+ * or the log. A malformed file disables resume rather than guessing. */
+static int resume_read_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    int ok;
+    if (!f)
+        return 0;
+    ok = fread(resume_local, 1, sizeof resume_local, f) == sizeof resume_local &&
+         fgetc(f) == EOF && !ferror(f) && gdl_resume_present(resume_local);
+    fclose(f);
+    if (!ok)
+        memset(resume_local, 0, sizeof resume_local);
+    return ok;
+}
+
+static void resume_load_local(void)
+{
+    char path[1024], *pref = NULL;
+    const char *dir = getenv("GDL_USER_DIR");
+    int n;
+    FILE *f;
+#ifndef _WIN32
+    int fd;
+#endif
+    memset(resume_local, 0, sizeof resume_local);
+    resume_local_key = room_key;
+    if (!room_key)
+        return;
+    if (!dir || !*dir)
+        dir = pref = SDL_GetPrefPath("gdl-port", "gdl");
+    if (!dir)
+        return;
+    n = snprintf(path, sizeof path, "%s/rejoin-%016llx.dat", dir, (unsigned long long)room_key);
+    SDL_free(pref);
+    if (n < 0 || (size_t)n >= sizeof path || resume_read_file(path))
+        return;
+    if (!resume_random(resume_local)) {
+        memset(resume_local, 0, sizeof resume_local);
+        return;
+    }
+#ifdef _WIN32
+    f = fopen(path, "wbx");
+#else
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    f = fd < 0 ? NULL : fdopen(fd, "wb");
+    if (fd >= 0 && !f)
+        close(fd);
+#endif
+    if (!f) {
+        memset(resume_local, 0, sizeof resume_local);
+        resume_read_file(path);
+        return;
+    }
+    n = fwrite(resume_local, 1, sizeof resume_local, f) == sizeof resume_local;
+    if (fclose(f) != 0 || !n)
+        memset(resume_local, 0, sizeof resume_local);
+}
+
+static int resume_read_hello(Buf *in, uint8_t out[GDL_RESUME_BYTES])
+{
+    if (in->bad || in->left != GDL_RESUME_BYTES + 1 || g8(in) != RESUME_HELLO_TAG)
+        return 0;
+    memcpy(out, in->r, GDL_RESUME_BYTES);
+    return gdl_resume_present(out);
+}
+
 static char room_code[8];
 static int room_state;          /* 0 asking, 1 in, -1 refused */
 static unsigned room_error;
@@ -1257,7 +1368,20 @@ static void online_control(const unsigned char *p, size_t n)
         if (n < 15 || mode != 1 || room_state != 1 || (unsigned)(p[0] | p[1] << 8) != room_handle || p[2] >= PORTS ||
             swap_place(p[2]) == host_port)
             return;
-        got_addrs((int)swap_place(p[2]), p + 3);
+        {
+            /* A new member at a place with no one playing there (free, or
+             * its player dropped): the link is the new console's, not the
+             * one before it. Another console that asked for a dropped
+             * player's seat and was refused leaves its path behind
+             * otherwise, and the player reclaiming the seat at that place
+             * next is never heard. */
+            int k = (int)swap_place(p[2]);
+            if (links[k].known && !(peers[k].used && !peers[k].dropped)) {
+                memset(&links[k], 0, sizeof(links[k]));
+                say("%s: a new console at its place; finding a path to it afresh", link_name(k));
+            }
+            got_addrs(k, p + 3);
+        }
         return;
     case S_INTRO: /* handle, the other side's place, public, local */
         if (n < 15 || room_state != 1 || (unsigned)(p[0] | p[1] << 8) != room_handle || p[2] >= PORTS)
@@ -2994,6 +3118,8 @@ static void host_packet(Buf *in, const NetHeader *h, const struct sockaddr_in *f
         return;
     }
     if (p->dropped) {
+        if (late_packet(in, h, from))
+            return;
         if (h->type == T_BYE && in->left && in->r[0] == NETW_BYE_DROPPED)
             host_replaced(i);
         tell_dropped(p);
@@ -3010,6 +3136,7 @@ static void host_packet(Buf *in, const NetHeader *h, const struct sockaddr_in *f
         unsigned why = g8(in);
         char what[96];
         snprintf(what, sizeof(what), "left: %s", bye_reason(why));
+        resume_until[i] = 0; /* a player who left can't reclaim the seat */
         host_drop(i, what);
         return;
     }
@@ -3455,6 +3582,8 @@ static void host_frame(uint32_t n)
             if (t - p->heard_us > timeout_us) {
                 char what[96];
                 snprintf(what, sizeof(what), "dropped: nothing heard for %u s", (unsigned)(timeout_us / 1000000u));
+                if (online && gdl_resume_present(resume_token[i]))
+                    resume_until[i] = t + RESUME_FOR_US;
                 host_drop(i, what);
             }
         }
@@ -4705,6 +4834,8 @@ void gdl_net_frame(void)
             return;
         cu_switch(n);
     }
+    if (cu.j && n >= cu.j)
+        gdl_store_resume_live();
     if (cu.fast && n >= final_through) {
         cu.fast = 0;
         pace = cu.pace_was;
@@ -5229,6 +5360,8 @@ static void host_remove(int i)
     } else if (removed_n < REMOVED_MAX && !lobby_removed(&peers[i].addr)) {
         removed_ip[removed_n++] = peers[i].addr.sin_addr.s_addr;
     }
+    resume_until[i] = 0;
+    memset(resume_token[i], 0, sizeof resume_token[i]);
     peers[i].used = 0;
     say("player %d removed by the host; that address can't join this room again (%d in all)", i + 1,
         1 + peers[1].used + peers[2].used + peers[3].used);
@@ -5442,6 +5575,7 @@ static unsigned late_serial; /* the host: each console joining mid-game gets the
 static struct {
     int on;                  /* 1 its characters coming, 2 saves and T_LATE, 3 the log, 4 T_LATEGO */
     int seat;
+    int resuming;            /* the verified original owner of a dropped seat */
     unsigned serial;
     struct sockaddr_in addr;
     uint64_t heard_us, sent_us, began_us, roster_us, idle_us;
@@ -5468,10 +5602,11 @@ static int recs_count(const unsigned char *u, uint32_t len)
 
 /* Seat's player, joining mid-game, brings these characters: into the
  * saves here, and kept for the next console that joins. 0, or -1. */
-static int late_seat_apply(unsigned seat, const unsigned char *u, uint32_t len)
+static int late_seat_apply_history(unsigned seat, const unsigned char *u, uint32_t len, int restore)
 {
     int n = recs_count(u, len);
-    if (seat < 1 || seat >= PORTS || n < 0 || gdl_store_seat_set(seat, u + 5, n) != 0)
+    if (seat < 1 || seat >= PORTS || n < 0 ||
+        (restore ? gdl_store_seat_restore(seat, u + 5, n) : gdl_store_seat_set(seat, u + 5, n)) != 0)
         return -1;
     memcpy(late_recs[seat], u, len);
     late_recs_len[seat] = len;
@@ -5479,15 +5614,22 @@ static int late_seat_apply(unsigned seat, const unsigned char *u, uint32_t len)
     return 0;
 }
 
+static int late_seat_apply(unsigned seat, const unsigned char *u, uint32_t len)
+{
+    return late_seat_apply_history(seat, u, len, 0);
+}
+
 /* The joiner: the saves T_LATE says came whole. The session's start set,
  * then each mid-game player's characters (seat, length, "GDLU" block). */
-static int late_unpack(uint32_t start_len)
+static int late_unpack(uint32_t start_len, int resuming)
 {
     const unsigned char *x = blob + start_len;
     uint32_t left = blob_len - start_len;
     unsigned n;
 
-    if (gdl_store_load_late(blob, start_len, (unsigned)local_port) != 0 || left < 1)
+    if (left < 1 ||
+        (resuming ? gdl_store_load_resume(blob, start_len, (unsigned)local_port)
+                  : gdl_store_load_late(blob, start_len, (unsigned)local_port)) != 0)
         return -1;
     n = x[0];
     x++;
@@ -5501,7 +5643,8 @@ static int late_unpack(uint32_t start_len)
         len = x[1] | (uint32_t)x[2] << 8 | (uint32_t)x[3] << 16 | (uint32_t)x[4] << 24;
         x += 5;
         left -= 5;
-        if (len > left || len > UP_MAX || late_seat_apply(seat, x, len) != 0)
+        if (len > left || len > UP_MAX ||
+            late_seat_apply_history(seat, x, len, resuming && seat == (unsigned)local_port) != 0)
             return -1;
         x += len;
         left -= len;
@@ -5563,14 +5706,13 @@ static int late_hello(Buf *in, const struct sockaddr_in *from)
 {
     unsigned n, sn;
     char build[NETW_HELLO_BUILD + 1], sim[NETS_MAX], env[40], hv[64], jv[64], rv[8];
-    int seat, rb = 0, players = 1;
+    int seat, resuming = 0, rb = 0, players = 1;
+    uint8_t proof[GDL_RESUME_BYTES];
 
-    if (late.on && same_addr(from, &late.addr)) {
-        late_welcome(); /* the welcome was lost */
-        return 1;
-    }
-    if (!late_allowed || late.on || mode != 1 || !log_on || !blob || desync_frame != UINT32_MAX || mig.on ||
-        hand.on)
+    int repeat = late.on && same_addr(from, &late.addr);
+
+    if (!late_allowed || (late.on && !repeat) || mode != 1 || !log_on || !blob ||
+        desync_frame != UINT32_MAX || mig.on || hand.on)
         return 0;
     n = g8(in);
     if (n > NETW_HELLO_BUILD)
@@ -5604,7 +5746,26 @@ static int late_hello(Buf *in, const struct sockaddr_in *from)
         send_to(from, &o);
         return 1;
     }
-    if (room_set.locked) {
+    if (repeat) {
+        if (!late.resuming ||
+            (resume_read_hello(in, proof) &&
+             gdl_resume_permits(resume_token[late.seat], proof, now_us(), resume_until[late.seat], 1, 0))) {
+            late_welcome(); /* the welcome was lost */
+            return 1;
+        }
+        return 0;
+    }
+    seat = late_seat_for(from);
+    if (seat < 0 && online && !term && is_stand_in(from) && resume_read_hello(in, proof)) {
+        int returning = (int)ntohl(from->sin_addr.s_addr) - 1;
+        if (returning >= 1 && returning < PORTS && (start_mask & (1u << returning)) &&
+            gdl_resume_permits(resume_token[returning], proof, now_us(), resume_until[returning],
+                               peers[returning].used && peers[returning].dropped, 0)) {
+            seat = returning;
+            resuming = 1;
+        }
+    }
+    if (room_set.locked && !resuming) {
         late_reject(from, NETW_REJECT_LOCKED);
         return 1;
     }
@@ -5614,10 +5775,10 @@ static int late_hello(Buf *in, const struct sockaddr_in *from)
         late_reject(from, NETW_REJECT_FULL);
         return 1;
     }
-    seat = late_seat_for(from);
     if (seat < 0)
         return 0;
     memset(&late, 0, sizeof(late));
+    late.resuming = resuming;
     late.on = 1;
     late.seat = seat;
     late.serial = late_serial = late_serial % 255u + 1u;
@@ -5641,7 +5802,9 @@ static void late_chars_done(void)
     unsigned char *b;
     unsigned cnt = 0;
 
-    if (late_seat_apply((unsigned)late.seat, u, len) == 0) {
+    if (late.resuming) {
+        say("player %d returns with the session's saved character history", late.seat + 1);
+    } else if (late_seat_apply((unsigned)late.seat, u, len) == 0) {
         say("player %d brings %u characters", late.seat + 1, (unsigned)u[4]);
     } else {
         say("player %d's characters %s; it plays without them", late.seat + 1, len ? "didn't check out" : "didn't come");
@@ -5671,7 +5834,7 @@ static void late_chars_done(void)
     late.blob = b;
     late.len = at;
     late.chunks = (at + CHUNK - 1) / CHUNK;
-    late.sr_chunks = (late_recs_len[late.seat] + CHUNK - 1) / CHUNK;
+    late.sr_chunks = late.resuming ? 0 : (late_recs_len[late.seat] + CHUNK - 1) / CHUNK;
     late.on = 2;
 }
 
@@ -5692,11 +5855,15 @@ static void late_roster(void)
     if (t - late.roster_us < 250000u)
         return;
     late.roster_us = t;
-    peers[late.seat].used = 1;
-    peers[late.seat].addr = late.addr;
+    Peer *p = &peers[late.seat];
+    int was_used = p->used;
+    struct sockaddr_in was_addr = p->addr;
+    p->used = 1;
+    p->addr = late.addr;
     roster_last_us = 0;
     host_roster();
-    peers[late.seat].used = 0;
+    p->used = was_used;
+    p->addr = was_addr;
 }
 
 static void late_go_now(void)
@@ -5719,6 +5886,8 @@ static void late_go_now(void)
     late.j = j;
     late.on = 4;
     late.sent_us = 0;
+    if (late.resuming)
+        resume_until[late.seat] = 0; /* reclaimed: the window is used */
     say("player %d joins at frame %u (its game is at frame %u, final here %u; %u s since its hello)", late.seat + 1,
         (unsigned)j, (unsigned)late.frame, (unsigned)final_through,
         (unsigned)((now_us() - late.began_us) / 1000000u));
@@ -5764,7 +5933,8 @@ static void late_tick(void)
         return;
     }
     if (late.on == 1) {
-        if (!(late.up_chunks && late.up_next == late.up_chunks) && t - late.began_us < 15000000u)
+        if (!late.resuming && !(late.up_chunks && late.up_next == late.up_chunks) &&
+            t - late.began_us < 15000000u)
             return;
         late_chars_done();
         if (!late.on)
@@ -5818,6 +5988,8 @@ static void late_tick(void)
         p8(&o, (unsigned)sess_difficulty);
         p8(&o, (unsigned)sess_mp);
         p32(&o, blob_len);
+        if (late.resuming)
+            p8(&o, 1);
         send_to(&late.addr, &o);
         return;
     }
@@ -5863,12 +6035,20 @@ static int late_packet(Buf *in, const NetHeader *h, const struct sockaddr_in *fr
     }
     if (!late.on || late.on == 4 || h->key != key || h->peer != (unsigned)late.seat)
         return 0;
+    if (late.resuming) {
+        if (!same_addr(from, &late.addr))
+            return 0;
+        /* The old transport can still send inputs and a late BYE. Only
+         * the transfer acknowledgments belong to the reclaim handshake. */
+        if (h->type != T_BLOBACK && h->type != T_LOGACK)
+            return 1;
+    }
     late.heard_us = now_us();
     if (!same_addr(from, &late.addr)) {
         say("player %d (joining) now sends from %s (was %s)", late.seat + 1, addr_str(from), addr_str(&late.addr));
         late.addr = *from;
     }
-    if (h->type == T_CHARS && late.on == 1) {
+    if (h->type == T_CHARS && late.on == 1 && !late.resuming) {
         uint32_t total = g32(in), c = g16(in), cn = g16(in), len = g16(in);
         if (!in->bad && total >= 5 && total <= UP_MAX && len <= CHUNK && len <= in->left &&
             cn == (total + CHUNK - 1) / CHUNK) {
@@ -6859,7 +7039,7 @@ static int host_lobby(int want)
                 pbytes(&o, sim_session, strlen(sim_session));
                 send_to(&from, &o);
             } else if (type == T_HELLO && !sending) {
-                int join_rb = 0;
+                int join_rb = 0, fresh = i < 0;
                 unsigned n = g8(&in);
                 char build[NETW_HELLO_BUILD + 1];
                 const char *any = setting("GDL_NET_ANY_BUILD", "0");
@@ -6975,6 +7155,21 @@ static int host_lobby(int want)
                     peers[i].in_us = peers[i].heard_us = now_us();
                     say("player %d joined from %s (%d in all)%s", i + 1, addr_str(&from), players_now(),
                         kept[i].ip == from.sin_addr.s_addr ? ", back in its place" : "");
+                }
+                {
+                    /* Every hello sets the place's token, not only the
+                     * first: online, a new console can take over a stand-in
+                     * address of a place still in use, and the old
+                     * occupant's token must not carry over to it. A repeat
+                     * from the same console presents the same token. */
+                    uint8_t got[GDL_RESUME_BYTES];
+                    memset(got, 0, sizeof got);
+                    if (online && !resume_read_hello(&in, got))
+                        memset(got, 0, sizeof got);
+                    if (gdl_resume_hello_replaces(resume_token[i], got, fresh)) {
+                        resume_until[i] = 0;
+                        memcpy(resume_token[i], got, sizeof got);
+                    }
                 }
                 peers[i].rollback = join_rb > 0;
                 peers[i].rollback_window = join_rb;
@@ -7143,6 +7338,7 @@ static int host_lobby(int want)
                 room_resend();
                 room_tick();
                 started_at = t;
+                memset(resume_until, 0, sizeof resume_until);
                 start_mask = 1;
                 for (int i = 1; i < PORTS; i++)
                     if (peers[i].used)
@@ -7310,6 +7506,16 @@ static int join_lobby(const char *address)
             pbytes(&o, GDL_NET_BUILD, strlen(GDL_NET_BUILD));
             p8(&o, (unsigned)strlen(sim_here));
             pbytes(&o, sim_here, strlen(sim_here));
+            if (online) {
+                /* Each room has its own token: another room's never goes
+                 * to this host. */
+                if (gdl_resume_reload(resume_local_key, room_key, resume_local))
+                    resume_load_local();
+                if (gdl_resume_present(resume_local)) {
+                    p8(&o, RESUME_HELLO_TAG);
+                    pbytes(&o, resume_local, sizeof resume_local);
+                }
+            }
             send_to(&host_addr, &o);
             last_hello = t;
         }
@@ -7496,7 +7702,7 @@ static int join_lobby(const char *address)
                 /* The game is under way: this console joins it, from its
                  * start (above, "Joining mid-game"). */
                 uint64_t hv;
-                unsigned d = g8(&in), rb, rw, dv, mv;
+                unsigned d = g8(&in), rb, rw, dv, mv, resuming;
                 uint32_t start_len;
                 start_mask = (uint8_t)g8(&in);
                 hv = g64(&in);
@@ -7505,7 +7711,9 @@ static int join_lobby(const char *address)
                 dv = g8(&in);
                 mv = g8(&in);
                 start_len = g32(&in);
-                if (in.bad || d < 1 || d > 10 || start_len > blob_len || start_len > BLOB_MAX)
+                resuming = in.left ? g8(&in) : 0;
+                if (in.bad || resuming > 1 || (resuming && (!online || !gdl_resume_present(resume_local))) ||
+                    d < 1 || d > 10 || start_len > blob_len || start_len > BLOB_MAX)
                     continue;
                 sess_difficulty = dv <= 2 ? (int)dv : -1;
                 sess_mp = mv <= 2 ? (int)mv : -1;
@@ -7517,7 +7725,7 @@ static int join_lobby(const char *address)
                 lobby.delay = (int)d;
                 free(blob);
                 blob = got;
-                if (fnv(0xCBF29CE484222325ull, blob, start_len) != hv || late_unpack(start_len) != 0) {
+                if (fnv(0xCBF29CE484222325ull, blob, start_len) != hv || late_unpack(start_len, (int)resuming) != 0) {
                     say("the host's saves came through damaged; netplay off");
                     return -1;
                 }

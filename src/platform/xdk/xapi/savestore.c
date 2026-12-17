@@ -30,6 +30,15 @@ static int viewer = -1; /* whose U:\ the game sees (gdl_store_view) */
 /* This console's slots it may write to its disk: those it brought, and
  * those whose disk slot was still free at their first save. */
 static uint8_t owned_mask;
+/* A verified seat reclaim replays historical U: writes in memory only. */
+static int resume_replay;
+static uint8_t resume_origin_mask;
+static unsigned char resume_origin[GDL_CHAR_SLOTS][GDL_CHAR_SIZE];
+/* Every body the replay wrote to each of this seat's slots, as hashes: the
+ * seat's saves up to its drop, this console's last real write among them. */
+#define RESUME_SEEN_MAX 256
+static uint64_t resume_seen[GDL_CHAR_SLOTS][RESUME_SEEN_MAX];
+static unsigned resume_seen_n[GDL_CHAR_SLOTS];
 static char list_names[GDL_STORE_SEATS][GDL_CHAR_SLOTS][9];
 
 /* What gdl_store_mine read: this console's own characters, by its save
@@ -401,6 +410,7 @@ int gdl_store_load(const unsigned char *set, size_t len, unsigned seat)
         put_file_in("T:\\GAMEOPTIONS.OPT", prefs, sizeof(prefs), 0);
     }
     my_seat = seat;
+    resume_replay = 0;
     owned_mask = (uint8_t)ours;
     viewer = -1;
     active = 1;
@@ -418,7 +428,62 @@ int gdl_store_load_late(const unsigned char *set, size_t len, unsigned seat)
     return r;
 }
 
-int gdl_store_seat_set(unsigned seat, const unsigned char *recs, int n)
+static uint64_t body_hash(const unsigned char *b)
+{
+    uint64_t h = 1469598103934665603ull; /* FNV-1a */
+    for (unsigned i = 0; i < GDL_CHAR_SIZE; i++)
+        h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+}
+
+static int resume_was_seen(unsigned s, const unsigned char *b)
+{
+    uint64_t h = body_hash(b);
+    for (unsigned i = 0; i < resume_seen_n[s]; i++)
+        if (resume_seen[s][i] == h)
+            return 1;
+    return 0;
+}
+
+static void resume_see(unsigned s, const unsigned char *b)
+{
+    if (resume_was_seen(s, b))
+        return;
+    if (resume_seen_n[s] == RESUME_SEEN_MAX) { /* the oldest go first */
+        memmove(resume_seen[s], resume_seen[s] + 1, sizeof(resume_seen[s][0]) * (RESUME_SEEN_MAX - 1));
+        resume_seen_n[s]--;
+    }
+    resume_seen[s][resume_seen_n[s]++] = body_hash(b);
+}
+
+static void remember_resume_origin(void)
+{
+    resume_origin_mask = 0;
+    for (unsigned s = 0; s < GDL_CHAR_SLOTS; s++) {
+        char dir[13], path[PATH_LEN];
+        GdlMemFile *f;
+        slot_dir((int)s, dir);
+        snprintf(path, sizeof(path), "U:\\%s\\GAME.XSV", dir);
+        f = find_in(path, (int)my_seat);
+        if (f && f->size == XSV_SIZE) {
+            resume_origin_mask |= (uint8_t)(1u << s);
+            memcpy(resume_origin[s], f->data + 20, GDL_CHAR_SIZE);
+        }
+    }
+}
+
+int gdl_store_load_resume(const unsigned char *set, size_t len, unsigned seat)
+{
+    int r = gdl_store_load_late(set, len, seat);
+    if (r == 0) {
+        resume_replay = 1;
+        memset(resume_seen_n, 0, sizeof(resume_seen_n));
+        remember_resume_origin();
+    }
+    return r;
+}
+
+static int seat_set(unsigned seat, const unsigned char *recs, int n, int historical)
 {
     static unsigned char bodies[GDL_CHAR_SLOTS][GDL_CHAR_SIZE];
     unsigned have = 0;
@@ -432,11 +497,11 @@ int gdl_store_seat_set(unsigned seat, const unsigned char *recs, int n)
             return -1;
         have |= 1u << sl;
         /* This console's own: exactly what gdl_store_mine read, each in its slot. */
-        if (seat == my_seat &&
+        if (!historical && seat == my_seat &&
             (mine_seat != seat || !(mine_mask >> sl & 1) || memcmp(mine_body[sl], bodies[i], GDL_CHAR_SIZE) != 0))
             return -1;
     }
-    if (seat == my_seat && have != (mine_seat == seat ? mine_mask : 0u))
+    if (!historical && seat == my_seat && have != (mine_seat == seat ? mine_mask : 0u))
         return -1;
     for (int i = 0; i < ENTS; i++)
         if (ents[i].used && ents[i].ns == (int)seat && ents[i].path[0] == 'U')
@@ -457,9 +522,54 @@ int gdl_store_seat_set(unsigned seat, const unsigned char *recs, int n)
         snprintf(path, sizeof(path), "U:\\%s\\GAME.XSV", d);
         put_file_in(path, xsv, sizeof(xsv), (int)seat);
     }
-    if (seat == my_seat)
+    if (seat == my_seat && !historical)
         owned_mask = (uint8_t)have;
     return 0;
+}
+
+int gdl_store_seat_set(unsigned seat, const unsigned char *recs, int n)
+{
+    return seat_set(seat, recs, n, 0);
+}
+
+int gdl_store_seat_restore(unsigned seat, const unsigned char *recs, int n)
+{
+    int r;
+    if (!resume_replay || seat != my_seat)
+        return -1;
+    r = seat_set(seat, recs, n, 1);
+    if (r == 0)
+        remember_resume_origin();
+    return r;
+}
+
+void gdl_store_resume_live(void)
+{
+    if (!resume_replay)
+        return;
+    /* A slot may have changed since the match began. Let normal saves
+     * update it only when disk holds one of its bodies from this session:
+     * the match-start one or any the replay wrote, which takes in this
+     * console's last real write before the drop. A disk save the session
+     * never had stays as it is. Never flush the catch-up writes themselves. */
+    owned_mask = 0;
+    for (unsigned s = 0; s < GDL_CHAR_SLOTS; s++) {
+        unsigned char disk[GDL_CHAR_SIZE];
+        char dir[13], path[PATH_LEN];
+        GdlMemFile *f;
+        int64_t mtime;
+        if (read_real((int)s, disk, &mtime) != 0)
+            continue;
+        slot_dir((int)s, dir);
+        snprintf(path, sizeof(path), "U:\\%s\\GAME.XSV", dir);
+        f = find_in(path, (int)my_seat);
+        if (f && f->size == XSV_SIZE &&
+            (memcmp(disk, f->data + 20, sizeof(disk)) == 0 ||
+             ((resume_origin_mask & (1u << s)) && memcmp(disk, resume_origin[s], sizeof(disk)) == 0) ||
+             resume_was_seen(s, disk)))
+            owned_mask |= (uint8_t)(1u << s);
+    }
+    resume_replay = 0;
 }
 
 int gdl_store_active(void)
@@ -674,10 +784,31 @@ static void persist(GdlMemFile *f)
         printf("gdl: store: save slot %d saved to this console's disk\n", s);
 }
 
+/* This seat's slot that f is the save of, or -1. */
+static int own_xsv_slot(const GdlMemFile *f)
+{
+    char dir[PATH_LEN];
+    const char *name;
+
+    if (strncmp(f->path, "U:\\", 3) != 0 || f->ns != (int)my_seat || f->size != XSV_SIZE)
+        return -1;
+    snprintf(dir, sizeof(dir), "%s", f->path + 3);
+    if (!(name = strchr(dir, '\\')) || strcmp(name, "\\GAME.XSV") != 0)
+        return -1;
+    dir[name - dir] = 0;
+    return slot_of_dir(dir);
+}
+
 void gdl_store_close(GdlMemFile *f, int wrote)
 {
-    if (f && f->used && wrote)
+    int s;
+
+    if (!f || !f->used || !wrote)
+        return;
+    if (!resume_replay)
         persist(f);
+    else if ((s = own_xsv_slot(f)) >= 0)
+        resume_see((unsigned)s, f->data + 20);
 }
 
 /* Save folders ---------------------------------------------------------- */

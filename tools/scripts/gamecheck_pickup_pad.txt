@@ -1,0 +1,65 @@
+# Pad script for ci.py's real-rules check (gamecheck.py's pickup run;
+# format: docs/xapi.md), with GDL_START_WAVE=0x100: the route into A1 of
+# gamecheck_idle_pad.txt, then from frame 2200 the stick held up: player 1
+# walks past the grunts at the start and along the wall to the green gem
+# at (8.3, -30.7) (item 407; GDL_GAMECHECK_ITEMS lists the level's
+# pickups), taken by frame 2340, which adds one to the player's crystals.
+0 0 NONE
+200 0 START
+260 0 NONE
+300 0 A
+360 0 NONE
+400 0 A
+460 0 NONE
+620 0 UP
++6 0 NONE
++20 0 RIGHT
++6 0 NONE
++20 0 A
++6 0 NONE
+758 0 A
+764 0 NONE
+824 0 A
+830 0 NONE
+890 0 A
+896 0 NONE
+956 0 A
+962 0 NONE
+1022 0 A
+1028 0 NONE
+1088 0 A
+1094 0 NONE
+1154 0 A
+1160 0 NONE
+1220 0 A
+1226 0 NONE
+1286 0 A
+1292 0 NONE
+1352 0 A
+1358 0 NONE
+1418 0 A
+1424 0 NONE
+1484 0 A
+1490 0 NONE
+1550 0 A
+1556 0 NONE
+1616 0 A
+1622 0 NONE
+1682 0 A
+1688 0 NONE
+1748 0 A
+1754 0 NONE
+1814 0 A
+1820 0 NONE
+1880 0 A
+1886 0 NONE
+1946 0 A
+1952 0 NONE
+2012 0 A
+2018 0 NONE
+2078 0 A
+2084 0 NONE
+2144 0 A
+2150 0 NONE
+2200 0 LY=32767
+2360 0 NONE

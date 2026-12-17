@@ -34,6 +34,7 @@ $EXT/<name>.
 """
 
 import argparse
+import glob
 import hashlib
 import os
 import re
@@ -143,10 +144,30 @@ def cmd_build(a):
         jh = subprocess.run(["/usr/libexec/java_home", "-v", "17+"], capture_output=True, text=True)
         if jh.returncode == 0:
             env["JAVA_HOME"] = jh.stdout.strip()
+    # Gradle's CMake build runs gen_game.py in the same Ninja build as the
+    # compile, and Ninja decides what is stale before it starts: a unit the
+    # generator rewrote (a patches.txt change) kept its old object until
+    # the next build. So the generated sources come first, in a build of
+    # their own, in each CMake build folder Gradle already has (a fresh
+    # one is all new anyway), and after Gradle nothing may be stale.
+    cxx = sorted(glob.glob(os.path.join(PROJECT, "app", ".cxx", "*", "*", "arm64-v8a", "build.ninja")))
+    for nf in cxx:
+        if subprocess.run([cmake, "--build", os.path.dirname(nf), "--target", "gdl_gen"], env=env).returncode:
+            fail("the generated sources failed in %s" % os.path.dirname(nf))
     print("$ " + " ".join(cmd))
     rc = subprocess.run(cmd, env=env).returncode
     if rc:
         fail("gradle failed (%d)" % rc)
+    # The folder this build used (Gradle keeps one per configuration): the
+    # one its Ninja wrote last.
+    logs = glob.glob(os.path.join(PROJECT, "app", ".cxx", "*", "*", "arm64-v8a", ".ninja_log"))
+    if logs:
+        d = os.path.dirname(max(logs, key=os.path.getmtime))
+        # The targets Gradle builds (app/build.gradle's cmake targets).
+        n = subprocess.run(["ninja", "-C", d, "-n", "gdl", "SDL2"], capture_output=True, text=True).stdout
+        left = [l for l in n.splitlines() if re.search(r"\] Building", l) and "datarun_table" not in l]
+        if left:
+            fail("the build left %d stale objects in %s (e.g. %s)" % (len(left), d, left[0].split("] ", 1)[-1]))
     apk = RELEASE_APK if a.release else APK
     if a.release:
         # Signed with the release key, or not at all: never the debug key.

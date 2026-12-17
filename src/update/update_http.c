@@ -1,6 +1,7 @@
 /* gdl_http_get and gdl_http_post (gdl_update.h): WinHTTP on Windows,
- * libcurl elsewhere (GDL_HAVE_CURL; the Switch's switch-curl), none
- * without either. A get's redirects are followed here, one hop at a time,
+ * libcurl elsewhere (GDL_HAVE_CURL; the Switch's switch-curl), Java's
+ * HttpURLConnection on Android (NativeHttp.java, over JNI), none without
+ * any of them. A get's redirects are followed here, one hop at a time,
  * so the token is added only on a hop to https://api.github.com. A post
  * (the problem reports, src/report) follows none. */
 #include "gdl_update.h"
@@ -16,6 +17,13 @@
 #include <winhttp.h>
 #elif defined(GDL_HAVE_CURL)
 #include <curl/curl.h>
+#elif defined(__ANDROID__)
+#include <SDL_system.h>
+#include <jni.h>
+#endif
+
+#if defined(_WIN32) || defined(GDL_HAVE_CURL) || defined(__ANDROID__)
+#define HAVE_HTTP 1
 #endif
 
 #define MAX_HOPS 8
@@ -65,7 +73,7 @@ int gdl_http_token_allowed(const char *url)
            !strcmp(scheme, "https") && !strcmp(host, "api.github.com") && port == 443;
 }
 
-#if defined(_WIN32) || defined(GDL_HAVE_CURL)
+#ifdef HAVE_HTTP
 /* A Location header against the URL it came from. */
 static void resolve(const char *base, const char *loc, char *out, size_t n)
 {
@@ -464,6 +472,169 @@ void gdl_http_cleanup(void)
     }
 }
 
+#elif defined(__ANDROID__)
+
+/* org.legacyunbound.game.NativeHttp, through the activity's class loader:
+ * FindClass on a thread the C started sees only the system's classes. A
+ * global reference, kept. */
+static jclass http_class(JNIEnv *env)
+{
+    static jclass cls;
+    jobject act, loader;
+    jclass c = NULL;
+
+    if (cls)
+        return cls;
+    act = (jobject)SDL_AndroidGetActivity();
+    if (!act)
+        return NULL;
+    loader = (*env)->CallObjectMethod(
+        env, act, (*env)->GetMethodID(env, (*env)->GetObjectClass(env, act), "getClassLoader", "()Ljava/lang/ClassLoader;"));
+    if (loader && !(*env)->ExceptionCheck(env)) {
+        jmethodID load = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, loader), "loadClass",
+                                             "(Ljava/lang/String;)Ljava/lang/Class;");
+        c = (jclass)(*env)->CallObjectMethod(env, loader, load,
+                                             (*env)->NewStringUTF(env, "org.legacyunbound.game.NativeHttp"));
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        c = NULL;
+    }
+    if (c)
+        cls = (jclass)(*env)->NewGlobalRef(env, c);
+    return cls;
+}
+
+/* A String field of a NativeHttp into out. */
+static void http_string(JNIEnv *env, jobject h, const char *name, char *out, size_t n)
+{
+    jstring js = (jstring)(*env)->GetObjectField(env, h, (*env)->GetFieldID(env, (*env)->GetObjectClass(env, h), name,
+                                                                            "Ljava/lang/String;"));
+    const char *s = js ? (*env)->GetStringUTFChars(env, js, NULL) : NULL;
+
+    snprintf(out, n, "%s", s ? s : "");
+    if (s)
+        (*env)->ReleaseStringUTFChars(env, js, s);
+}
+
+/* One request through NativeHttp. SDL_AndroidGetJNIEnv attaches a thread
+ * the first time it asks and SDL detaches it when the thread exits; the
+ * local frame frees this hop's references, which a thread attached from C
+ * would otherwise keep until then. */
+static int one_hop(void *unused, const Req *rq, const char *url, const char *accept, const char *token, Sink *sink,
+                   int *status, char *location, size_t nloc, char *err, int errsz)
+{
+    JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+    jclass cls;
+    jobject h;
+    jbyteArray jbuf, jdata = NULL;
+    jmethodID read_m, close_m;
+    char hdrs[2048], ua[96], why[512];
+    int rc = -1;
+
+    (void)unused;
+    location[0] = 0;
+    if (!env || (*env)->PushLocalFrame(env, 32) != 0) {
+        snprintf(err, (size_t)errsz, "no Java for HTTP");
+        return -1;
+    }
+    cls = http_class(env);
+    if (!cls) {
+        snprintf(err, (size_t)errsz, "no Java for HTTP (NativeHttp)");
+        goto out;
+    }
+    snprintf(hdrs, sizeof hdrs, "Accept: %s\r\n", accept ? accept : "*/*");
+    if (token && gdl_http_token_allowed(url))
+        snprintf(hdrs + strlen(hdrs), sizeof hdrs - strlen(hdrs), "Authorization: Bearer %s\r\n", token);
+    if (rq->headers)
+        snprintf(hdrs + strlen(hdrs), sizeof hdrs - strlen(hdrs), "%s", rq->headers);
+    snprintf(ua, sizeof ua, "%s/%s", rq->agent ? rq->agent : "gdl-port-updater", gdl_version());
+    if (rq->data && rq->ndata) {
+        jdata = (*env)->NewByteArray(env, (jsize)rq->ndata);
+        if (!jdata) {
+            (*env)->ExceptionClear(env);
+            snprintf(err, (size_t)errsz, "%.200s: out of memory", url);
+            goto out;
+        }
+        (*env)->SetByteArrayRegion(env, jdata, 0, (jsize)rq->ndata, (const jbyte *)rq->data);
+    } else if (strcmp(rq->method, "POST") == 0 || strcmp(rq->method, "PUT") == 0) {
+        jdata = (*env)->NewByteArray(env, 0);
+    }
+    h = (*env)->CallStaticObjectMethod(
+        env, cls,
+        (*env)->GetStaticMethodID(env, cls, "open",
+                                  "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLjava/lang/String;"
+                                  "Ljava/lang/String;)Lorg/legacyunbound/game/NativeHttp;"),
+        (*env)->NewStringUTF(env, rq->method), (*env)->NewStringUTF(env, url), (*env)->NewStringUTF(env, hdrs), jdata,
+        (*env)->NewStringUTF(env, ua), rq->want_header ? (*env)->NewStringUTF(env, rq->want_header) : NULL);
+    if ((*env)->ExceptionCheck(env) || !h) {
+        (*env)->ExceptionClear(env);
+        snprintf(err, (size_t)errsz, "%.200s: the Java request failed", url);
+        goto out;
+    }
+    read_m = (*env)->GetMethodID(env, cls, "read", "([B)I");
+    close_m = (*env)->GetMethodID(env, cls, "close", "()V");
+    http_string(env, h, "error", why, sizeof why);
+    if (why[0]) {
+        snprintf(err, (size_t)errsz, "%.200s: %s", url, why);
+        goto out;
+    }
+    *status = (int)(*env)->GetIntField(env, h, (*env)->GetFieldID(env, cls, "status", "I"));
+    if (rq->want_header && rq->header_out && rq->header_n)
+        http_string(env, h, "header", rq->header_out, rq->header_n);
+    if (*status >= 300 && *status < 400 && !sink->any_status) {
+        http_string(env, h, "location", location, nloc);
+        rc = 0;
+        goto done;
+    }
+    if (*status != 200 && !sink->any_status) {
+        rc = 0;
+        goto done;
+    }
+    sink->total = (long long)(*env)->GetLongField(env, h, (*env)->GetFieldID(env, cls, "length", "J"));
+    jbuf = (*env)->NewByteArray(env, 16384);
+    for (;;) {
+        char buf[16384];
+        jint got = jbuf ? (*env)->CallIntMethod(env, h, read_m, jbuf) : -2;
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            got = -2;
+        }
+        if (got == -1)
+            break;
+        if (got < 0) {
+            http_string(env, h, "error", why, sizeof why);
+            snprintf(err, (size_t)errsz, "the download from %.200s broke off (%s)", url, why);
+            goto done;
+        }
+        (*env)->GetByteArrayRegion(env, jbuf, 0, got, (jbyte *)buf);
+        if (sink_write(sink, buf, (size_t)got) != 0)
+            goto done;
+    }
+    rc = 0;
+done:
+    (*env)->CallVoidMethod(env, h, close_m);
+    (*env)->ExceptionClear(env);
+out:
+    (*env)->PopLocalFrame(env, NULL);
+    return rc;
+}
+
+static void *session(const char *agent)
+{
+    (void)agent;
+    return (void *)1;
+}
+
+int gdl_http_available(void)
+{
+    return 1;
+}
+
+void gdl_http_cleanup(void)
+{
+}
+
 #else
 
 int gdl_http_available(void)
@@ -480,7 +651,7 @@ void gdl_http_cleanup(void)
 int gdl_http_get(const char *url, const char *accept, const char *token, const char *save_path, char **body,
                  size_t *len, GdlHttpProgress progress, void *user, char *err, int errsz)
 {
-#if defined(_WIN32) || defined(GDL_HAVE_CURL)
+#ifdef HAVE_HTTP
     char cur[2048], loc[2048], part[1100];
     Sink sink;
     int hop, status = 0, rc = -1;
@@ -595,7 +766,7 @@ int gdl_http_request(const char *method, const char *url, const char *headers, c
                      size_t max, const char *want_header, char *header_out, size_t header_n, int *status,
                      char **body, size_t *len, char *err, int errsz)
 {
-#if defined(_WIN32) || defined(GDL_HAVE_CURL)
+#ifdef HAVE_HTTP
     char scheme[8], host[256], loc[16];
     Req rq = {method, headers, data, n, "legacy-unbound", want_header, header_out, header_n};
     Sink sink;

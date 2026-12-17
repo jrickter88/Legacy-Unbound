@@ -11,7 +11,7 @@ internet.
 It is code only. No game files come with it: you play with your own copy of
 the game.
 
-> **Beta (version 0.9.5).** The game is playable, but expect rough edges,
+> **Beta (version 0.9.6).** The game is playable, but expect rough edges,
 > and please report what you find (see
 > [Reporting a problem](#reporting-a-problem)).
 
@@ -25,6 +25,7 @@ the game.
 - [Features](#features)
 - [Controls](#controls)
 - [Settings and saves](#settings-and-saves)
+- [Moving saves between devices](#moving-saves-between-devices)
 - [Playing together on a LAN](#playing-together-on-a-lan)
 - [Playing together online](#playing-together-online)
 - [HD textures](#hd-textures)
@@ -236,22 +237,29 @@ controllers join as players 2 to 4. To pick other game files later, press
 and hold the app's icon and choose **Change game files**.
 
 Settings and saves are in the app's own storage. **Uninstalling the app
-deletes them, and a folder copied in**; an update keeps them.
+deletes them, and a folder copied in**; an update keeps them. To move your
+saves to or from another device, use a code or sync (see
+[Moving saves between devices](#moving-saves-between-devices)).
 
 Graphics start at 1x resolution with anti-aliasing and anisotropic
 filtering off, which keeps handhelds at full speed. A faster phone or
-tablet can raise them in **Options > Graphics**.
+tablet can raise them in **Options > Graphics**. Resolution goes as high
+as suits the screen the game shows on: 3x or 4x on most devices, up to 8x
+on a 4K TV over USB-C. Anti-aliasing goes up to 4x.
+
+HD textures work too, with a pack built by the launcher on a computer: see
+[HD textures](#hd-textures).
 
 Face buttons work by position, as on the Switch: the bottom button does
-what the Xbox's A does, whatever its label. On an Anbernic RG552 that's
-the button printed B.
+what the Xbox's A does, whatever its label. On a handheld with
+Nintendo-style letters (an Anbernic RG552, AYN Odin or Retroid Pocket) that's
+the button printed B, and the game shows the Switch's buttons to match. If
+the pictures don't match your controller, change them under **Options >
+Controls > Buttons > Pictures** (see [Controls](#controls)).
 
-What to know on Android in this release:
-
-- **After a LAN or online game the app closes** instead of going back to
-  the start screen. Open it again to play on.
-- **Android 7 or later** (64-bit only), with OpenGL ES 3.2. There are no
-  touch controls yet: use a controller or the handheld's own buttons.
+There are no touch controls yet: use a controller or the handheld's own
+buttons. The picture stays in the device's normal landscape, so it doesn't
+flip when you turn a phone over.
 
 ## Features
 
@@ -266,9 +274,12 @@ What to know on Android in this release:
 - **The game's movies**: the opening, the level and boss movies and the
   ending play as on the Xbox, in single-player and in multiplayer games.
 - **Higher resolutions**, anti-aliasing, anisotropic filtering, and a smooth
-  or sharp screen filter.
+  or sharp screen filter, changed as you play in Options > Graphics.
+  Resolution is shown in pixels, up to about twice your screen's height (3x
+  the original on the Switch).
 - **HD textures**: the launcher makes an upscaled texture pack from your own
-  disc, for your computer and for the Switch (see [HD textures](#hd-textures)).
+  disc, for your computer, the Switch and Android (see
+  [HD textures](#hd-textures)).
 - **Button remapping** for each of the four players, in the game's own
   menus, with the on-screen prompts following your choices.
 - **Up to four players** on one screen, with controllers or (for player 1 on
@@ -284,6 +295,9 @@ What to know on Android in this release:
 - **Rumble** on Switch controllers.
 - **Saves** on your computer or SD card, separate from the game so updates never
   touch them.
+- **Cross-save**: move your characters to another device with a code, keep
+  devices in step with sync, or use a file (see
+  [Moving saves between devices](#moving-saves-between-devices)).
 - **Updates** download and install themselves (see [Updates](#updates)).
 
 ## Controls
@@ -312,6 +326,11 @@ player sets their own), or the launcher's **Controls** page on the PC.
 **Reset** on the Buttons page puts a player back on the defaults. Holding a
 button to skip a movie follows your choices too.
 
+**Pictures**, on the same page, picks which buttons the game's prompts
+show, on every platform: **Xbox**, **Switch**, or **Auto**, which goes by
+your controller on Android and a computer and shows the Switch's buttons on
+a Switch. It changes only the pictures, not what the buttons do.
+
 On the PC, **Alt+Enter** or **F11** toggles fullscreen.
 
 In a LAN or online game, hold **Back** (**minus** on the Switch) and press
@@ -328,16 +347,48 @@ Your settings (`gdl.ini`) and saves are kept here:
 | Linux and Steam Deck | `~/.local/share/gdl-port/gdl/` (a hidden folder in your home folder) |
 | Mac | `~/Library/Application Support/gdl-port/gdl/` (in the Finder: **Go > Go to Folder**) |
 | Switch | `/switch/gdl/user/` on the SD card |
+| Android | the app's own storage, which other apps and a USB cable can't reach |
 
 Back that folder up to keep your characters safe. Updating the game never
-touches it. To keep it next to the game instead, see
-[Portable mode](#portable-mode).
+touches it. (On Android, use a code or sync instead: see
+[Moving saves between devices](#moving-saves-between-devices).) To keep it
+next to the game instead, see [Portable mode](#portable-mode).
 
 Most settings can be changed in the game (**Options > Graphics** and
-**Options > Controls**) or in the launcher. Every setting in `gdl.ini` is
+**Options > Controls**) or in the launcher, and each change is saved as you
+make it. Every setting in `gdl.ini` is
 described in [docs/pc-settings.md](docs/pc-settings.md). If a setting goes
 wrong, close the game and delete `gdl.ini`: the next start writes a fresh
 one with the defaults, and your saves are kept.
+
+### Moving saves between devices
+
+Your saves are the same on every platform, so you can carry on with your
+characters on another device. Choose **Saves** on the game's start screen,
+or use **Export saves**, **Import saves** and **Restore a backup** on the
+launcher's Play page (**Back** from any of them shows the rest). All eight
+save slots move together.
+
+- **With a code:** choose **Upload saves** and you get an 8-character code.
+  On the other device choose **Download saves** and enter it. The code works
+  for 3 days or 10 downloads, whichever comes first, and **Delete from
+  server** ends it sooner.
+- **With sync:** choose **Sync > Turn on sync**, then **Sync > Join sync** on
+  the other device and enter the pairing code the first one shows (it works
+  once, for 10 minutes). From then on your saves are fetched when the start
+  screen opens and sent when the game closes. If both devices have changed,
+  the game shows both sets and asks which to keep.
+- **With a file:** **Export saves** writes a `.lus` file into your settings
+  folder. Copy it to the other device's settings folder (or, on a computer,
+  to Downloads) and choose **Import saves** there. On Android, exported files
+  stay in the app's own folder, where you can't copy them from, so use a code
+  or sync.
+
+A download or import replaces all eight slots, after showing you both sets.
+The saves it replaces are backed up first: the newest 10 backups are kept,
+and **Restore a backup** puts one back. What the server can and can't see is
+under [Playing together online](#playing-together-online), "Save sync"; more
+is in [docs/cross-save.md](docs/cross-save.md).
 
 ### Portable mode
 
@@ -404,8 +455,9 @@ is ever written to yours.
 
 If a connection hiccups, the game shows "Waiting for player 2" (or "Waiting
 for the host") and carries on when it comes back. If someone leaves, or
-their console stays silent for 20 seconds, they drop out and the others play
-on. To leave, hold **Back and Start** together for two seconds (**minus and
+their console stays silent for 20 seconds, they drop out: their character
+leaves the level and the others play on. To leave, hold **Back and
+Start** together for two seconds (**minus and
 plus** on the Switch). To say something quickly, hold **Back** (**minus**)
 and press the D-pad: up "Need food!", right "Over here", down "Wait for
 me", left "Ready", or the top face button for "Good game" (on a PC
@@ -454,6 +506,12 @@ listed room's name is made up by the game, never typed by a player.
 Everything else (each player's own characters, room settings, dropping out,
 a new host when the host leaves, the same version on every console) works
 as in a LAN game. Online, the room and its code stay with the new host.
+
+**Getting back in.** If your connection drops and the game goes on without
+you, choose **Join online** with the same room code within five minutes, on
+the same device. You catch up and take back your own place and character
+while the others play. This works for a lost connection, not after you left
+on purpose, and only while the same host is running the game.
 
 **Privacy.** The server never sees your game files or saves; it passes on
 only the controller presses and the lobby's messages. It sees each player's
@@ -507,6 +565,12 @@ it to your SD card. It reads the same game files the game plays from: your
 3. **Build for the Switch**: a smaller pack that fits the Switch's memory.
    **Open the folder** shows it; copy `hd-textures.gtp` to `/switch/gdl/` on
    the SD card (or use **Copy to** with the card in your PC).
+4. **For Android**: copy that same smaller (2x) pack to the device; it's the
+   one I recommend there, since the full 4x pack needs a lot of memory. In
+   the game choose **Options > Graphics > HD Textures > Import pack** and
+   pick the file, or press and hold the app's icon and choose **Import HD
+   textures**, which also replaces a pack you already have. The game uses it
+   from its next start: close the app in Recents, then open it again.
 
 **Style**, at the top of the page, picks the look before you build:
 **Classic** (the default), or **Detailed**, with more surface detail on
@@ -557,8 +621,11 @@ release's `SHA256SUMS` before anything changes. More in
   card.
 - **Updates on Linux and the Steam Deck** use the system's own `libcurl`.
   SteamOS and the common desktop Linux systems have it.
-- **On Android** the app closes after a LAN or online game. See
-  [Play on Android](#play-on-android).
+- **0.9.6 plays online and on a LAN only with 0.9.6**, not with 0.9.5 or
+  older. Update every console first.
+- **On Android** there are no touch controls yet, and exported save files
+  can't be copied off the device: use a code or sync (see
+  [Moving saves between devices](#moving-saves-between-devices)).
 
 ## Troubleshooting and FAQ
 
@@ -592,6 +659,26 @@ Check that **Make HD textures** finished: the card on the **HD textures**
 page shows how many textures the pack has, and **In the game** is **On**.
 The game loads the pack when it starts, so restart it after a build. Its
 log says `gdl: hd textures:` and the pack's path when it loaded one.
+
+**HD textures on Android: "Import pack" refuses my file, or nothing changed.**
+Pick the `hd-textures.gtp` the launcher built, not a zip or a folder, and
+make sure the device has room for a copy of it. The pack is used from the
+next start, and going Home and back isn't one: close the app in Recents and
+open it again. If the game stutters with the 4x pack, import the smaller
+one from **Build for the Switch**.
+
+**The button pictures, or the buttons, are the wrong way round.**
+Buttons go by position: the bottom one is the Xbox's A, whatever its label.
+**Options > Controls > Buttons > Pictures** changes the pictures (Auto, Xbox
+or Switch), and the lines above it change the buttons themselves.
+
+**I imported the wrong saves.**
+Choose **Saves > Restore a backup**. The saves an import, a download or a
+sync replaced are kept there, the newest 10.
+
+**My upload code doesn't work on the other device.**
+A code lasts 3 days or 10 downloads, and a sync pairing code 10 minutes and
+one use. Upload again, or choose **Sync > Pair another device**, for a new one.
 
 **On the Switch the game doesn't start, or closes at once.**
 Start the homebrew launcher by holding **R** while starting a game, not from
@@ -628,13 +715,29 @@ there turns online play off (see
 same server. Check the room code, and that everyone has the same version. If
 Windows Firewall asks, allow it on private networks.
 
+**It says the host is on a different version.**
+Everyone needs the same version. 0.9.6 doesn't play online or on a LAN with
+0.9.5 or older: update every console.
+
+**My connection dropped in the middle of an online game.**
+Choose **Join online** with the same room code within five minutes to take
+back your own place (see
+[Playing together online](#playing-together-online)).
+
 **My Switch went to sleep during a multiplayer game and dropped out.**
 Sleep turns off the Switch's Wi-Fi. A short sleep can recover, but after 20
-seconds the console drops out. Keep it awake during a multiplayer game.
+seconds the console drops out. Keep it awake during a multiplayer game. In
+an online game you can rejoin with the room code within five minutes.
 
-**The game is too slow or stutters on the PC.**
-Try **Options > Graphics** with a lower **Resolution**, **Anti Aliasing**
-off, or **Frame Rate** at 30 fps.
+**The game is too slow or stutters.**
+Try **Options > Graphics** with a lower **Resolution** or **Anti Aliasing**
+off, which change at once, or **Frame Rate** at 30 fps, from the next start.
+
+**Options > Graphics doesn't offer the resolution or anti-aliasing I want.**
+Each device is offered what suits it: resolutions up to about twice the
+screen's height (3x the original on the Switch), and anti-aliasing up to 2x
+on the Switch, 4x on Android and 8x on a computer. Plugging a handheld or
+laptop into a bigger screen raises the limit.
 
 ### Reporting a problem
 
@@ -645,12 +748,14 @@ The easiest way is **Report a problem**, on every platform:
 - **In the launcher**, when the game won't start: **Report a problem** on
   the Play page.
 
-Type what happened (on a Steam Deck, **STEAM + X** brings up the keyboard),
-check the list of what will be sent, then pick:
+Type what happened (on a Steam Deck, **STEAM + X** brings up the keyboard; on
+Android, the bottom face button or a tap does), check the list of what will
+be sent, then pick:
 
 - **Send and open the issue form:** you get a report code and a QR code
   (in the launcher, your browser) for the bug form on GitHub with the code,
-  your platform, version and description filled in.
+  your platform, version and description filled in. On Android, pick your
+  device from the form's list too.
 - **Send without GitHub:** the report goes privately to the maintainers,
   with no account needed. Keep the code if you want to ask about it.
 
@@ -681,7 +786,7 @@ Only the newest five crash and desync reports are kept.
 tests and how the code is laid out; [docs/linux.md](docs/linux.md) covers
 Linux and the Steam Deck. Issues and pull requests are both welcome:
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem, what
-changes we take, how an accepted pull request lands, and the rules for
+changes I take, how an accepted pull request lands, and the rules for
 anything you share. Security problems go privately, as
 [SECURITY.md](SECURITY.md) says.
 [docs/README.md](docs/README.md) lists the technical notes.

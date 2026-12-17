@@ -19,8 +19,12 @@ target_compile_definitions(gdl_update_version PRIVATE
   "GDL_UPDATE_MODE_STR=\"${GDL_UPDATE_MODE}\"")
 target_sources(gdl_update PRIVATE $<TARGET_OBJECTS:gdl_update_version>)
 
+# Which HTTP the updater, reports and cross-save get (update_http.c);
+# "none" builds and runs, but every online feature quietly fails.
+set(GDL_HTTP_BACKEND none)
 if(WIN32)
   target_link_libraries(gdl_update PUBLIC winhttp)
+  set(GDL_HTTP_BACKEND winhttp)
 elseif(NINTENDO_SWITCH)
   # devkitPro's switch-curl (dkp-pacman -S switch-curl), with libnx's TLS.
   # Without it gdl.nro builds and never offers an update.
@@ -32,19 +36,38 @@ elseif(NINTENDO_SWITCH)
     target_compile_definitions(gdl_update PRIVATE GDL_HAVE_CURL=1 CURL_STATICLIB)
     target_include_directories(gdl_update PRIVATE "${GDL_CURL_INCLUDE}")
     target_link_libraries(gdl_update PUBLIC "${GDL_CURL_LIB}" "${GDL_Z_LIB}")
+    set(GDL_HTTP_BACKEND switch-curl)
   else()
     message(STATUS "gdl: no switch-curl; gdl.nro builds without updates")
   endif()
+elseif(ANDROID)
+  # Java's HttpURLConnection over JNI (NativeHttp.java), through SDL2's
+  # JNI environment and activity.
+  target_link_libraries(gdl_update PUBLIC SDL2::SDL2)
+  set(GDL_HTTP_BACKEND android-java)
 else()
   find_package(CURL QUIET)
   if(CURL_FOUND)
     target_compile_definitions(gdl_update PRIVATE GDL_HAVE_CURL=1)
     target_link_libraries(gdl_update PUBLIC CURL::libcurl)
+    set(GDL_HTTP_BACKEND libcurl)
   elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # tools/scripts/linux_sysroot.py has libcurl's headers without sudo.
     message(STATUS "gdl: no libcurl headers; this Linux build never updates")
   endif()
 endif()
+# A build that ships has to have HTTP: CI configures its builds with
+# GDL_REQUIRE_HTTP=ON (tools/ci.py, docs/report.md "Tests"), so a build
+# that lost its HTTP (no switch-curl, no libcurl headers, a new platform)
+# fails there instead of shipping with no reports, codes or updates.
+option(GDL_REQUIRE_HTTP "Stop the configure when this build would have no HTTP" OFF)
+message(STATUS "gdl: HTTP: ${GDL_HTTP_BACKEND}")
+if(GDL_REQUIRE_HTTP AND GDL_HTTP_BACKEND STREQUAL "none")
+  message(FATAL_ERROR "gdl: this build has no HTTP (GDL_REQUIRE_HTTP): reports, cross-save codes, sync and "
+                      "updates would all fail. Install the platform's HTTP library (docs/report.md, \"Tests\").")
+endif()
+set(GDL_HTTP_BACKEND "${GDL_HTTP_BACKEND}" PARENT_SCOPE)
+
 # The Linux folder build's tarball apply (update_linux.c, docs/updater.md).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(gdl_update PRIVATE update_linux.c)

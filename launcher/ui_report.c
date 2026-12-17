@@ -36,12 +36,13 @@ static size_t chars(const char *s)
 void ui_report_open(UiReport *s, const char *const *dirs, const char *log, const char *gpu, const char *save_dir,
                     const char *url, int from_crash)
 {
-    int sb = s->switch_buttons, kb = s->keyboard, deck = s->deck, la = s->launcher;
+    int sb = s->switch_buttons, kb = s->keyboard, deck = s->deck, la = s->launcher, skb = s->screen_kb;
     FILE *f;
 
     memset(s, 0, sizeof *s);
     s->switch_buttons = sb;
     s->keyboard = kb;
+    s->screen_kb = skb;
     s->deck = deck;
     s->launcher = la;
     s->from_crash = from_crash;
@@ -392,15 +393,19 @@ static void page_type(UiCanvas *c, UiReport *s, float w, float h)
 {
     float bx = X0, by = 120, bw = w - 2 * X0, bh = h - by - 110, th;
     char count[64], shown[GDL_REPORT_DESC_MAX * 4 + 8];
-    int blink = (int)(s->t * 2.0) % 2;
+    /* With an on-screen keyboard the cursor shows only while it is up, so
+     * an empty box keeps its line steady. */
+    int blink = (!s->screen_kb || s->typing) && (int)(s->t * 2.0) % 2;
 
     heading(c, "REPORT A PROBLEM", "What happened?");
     ui_round_rect(c, bx, by, bw, bh, 10, CARD);
     ui_round_frame(c, bx, by, bw, bh, 10, 2, ACCENT);
     snprintf(shown, sizeof shown, "%s%s", s->text, blink ? "|" : " ");
     if (!s->text[0] && !blink)
-        snprintf(shown, sizeof shown, "%s", s->keyboard ? "What you were doing, and what went wrong."
-                                                        : "Press the button below to type.");
+        snprintf(shown, sizeof shown, "%s",
+                 s->keyboard || s->typing ? "What you were doing, and what went wrong."
+                 : s->screen_kb           ? "Tap here or press the button below to type."
+                                          : "Press the button below to type.");
     /* The end stays in view: measured first. */
     th = wrap_text(c, 16, 0, 0, bw - 32, 22, 0, shown, 0);
     ui_clip(c, bx + 2, by + 2, bw - 4, bh - 4);
@@ -413,6 +418,9 @@ static void page_type(UiCanvas *c, UiReport *s, float w, float h)
         ui_text(c, UI_REGULAR, 12, bx, by + bh + 20, MUTED,
                 s->deck ? "On a Steam Deck, STEAM + X brings up the keyboard. Shift+Enter starts a new line."
                         : "Shift+Enter starts a new line.");
+    else if (s->screen_kb)
+        ui_text(c, UI_REGULAR, 12, bx, by + bh + 20, MUTED,
+                "The keyboard's Enter or the button below closes it; Next goes on.");
     else
         ui_text(c, UI_REGULAR, 12, bx, by + bh + 20, MUTED,
                 "The keyboard takes 500 characters at a time: open it again to add more.");
@@ -426,7 +434,7 @@ static void page_type(UiCanvas *c, UiReport *s, float w, float h)
             x = ui_text(c, UI_REGULAR, 13, ui_text(c, UI_BOLD, 13, x, y, TEXT, "Esc") + 8, y, TEXT2, "Cancel") + 26;
             x = pad_button(c, s, x, y, UI_REP_B_START, "Next");
         } else {
-            x = pad_button(c, s, x, y, UI_REP_B_OK, "Type");
+            x = pad_button(c, s, x, y, UI_REP_B_OK, s->typing ? "Done" : "Type");
             x = pad_button(c, s, x, y, UI_REP_B_START, "Next");
             pad_button(c, s, x, y, UI_REP_B_BACK, "Cancel");
         }

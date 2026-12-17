@@ -70,6 +70,13 @@ int gdl_store_load_late(const unsigned char *set, size_t len, unsigned seat);
  * changed. */
 int gdl_store_seat_set(unsigned seat, const unsigned char *recs, int n);
 
+/* An authenticated reconnect plays its historical save set in memory.
+ * The second call is for a seat that originally arrived mid-game. They
+ * never grant disk writes; resume_live rechecks those after catch-up. */
+int gdl_store_load_resume(const unsigned char *set, size_t len, unsigned seat);
+int gdl_store_seat_restore(unsigned seat, const unsigned char *recs, int n);
+void gdl_store_resume_live(void);
+
 int gdl_store_active(void);
 /* Whose U:\ the game sees: player `plyr` (0 to 3, the player's seat), or
  * -1 for the default (the host's). The game's character select sets it

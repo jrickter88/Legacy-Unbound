@@ -63,6 +63,8 @@ def main():
                     help="the last joiner joins the game under way, this long after the host starts")
     ap.add_argument("--timeout", type=int, default=900, help="seconds for the whole run")
     ap.add_argument("--exe", default=os.path.join(WT, "build", "pc64", "RelWithDebInfo", "gdl.exe"))
+    ap.add_argument("--join-exe", default=None,
+                    help="the joiners' game build, when it isn't --exe's (another version: tools/rc_check.py)")
     ap.add_argument("--relay", default=os.path.join(WT, "scratch", "gdl-relay.exe"))
     ap.add_argument("--relay-log-every", default="5s", help="how often the relay logs its counts (relay.log)")
     ap.add_argument("--server", default=None, metavar="HOST:PORT",
@@ -161,7 +163,7 @@ def main():
         if a.late is not None and j + 1 == a.joiners:
             time.sleep(max(0.0, a.late - (time.time() - t0)))
             print("netrun: join%d joins the game under way (%.0f s in)" % (j + 1, time.time() - t0), flush=True)
-        procs.append(("join%d" % (j + 1), subprocess.Popen([a.exe], cwd=jd, env=je)))
+        procs.append(("join%d" % (j + 1), subprocess.Popen([a.join_exe or a.exe], cwd=jd, env=je)))
         time.sleep(0.3)  # in order: joiner 1 is player 2
     codes = {}
     for name, p in procs:
@@ -220,6 +222,10 @@ def main():
         # the reference's must not either, or a sound bank's load turns the
         # mixer's timing into ticks, then into the next frame's srand seed.
         re_.update({"GDL_FRAME_US": "34000", "GDL_PAD_SCRIPT": refpad, "GDL_WAITS_FREE": "1"})
+        if a.ref_leave is not None:
+            # The unplug stands for the player leaving: it leaves the game as
+            # in the session (pad.c, gdl_pad_left), not waiting for the pad.
+            re_["GDL_PAD_UNPLUG_LEAVES"] = "1"
         re_.pop("GDL_NET_PACE", None)
         # The session's sim settings (net_sim.c), as the host logged them.
         m = re.search(r"sim settings \(the session's, every console's\): (\S+)", log)

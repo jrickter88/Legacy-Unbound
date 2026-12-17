@@ -6,11 +6,13 @@
  * made like the Graphics one (src/game/gfx_menu.c): the Audio page's
  * scroll, fonts, colours and button prompts. A faded first line names the
  * columns; then one line per control, "Button   Controller   Keys",
- * the button named as the game shows it and then what gives it now, and a
- * Reset line. The list is longer than the scroll, so it moves a line at a
+ * the button named as the game shows it and then what gives it now, a
+ * Pictures line (the [controller] glyphs choice: Auto, Xbox or Switch,
+ * for every player, shown at once) and a Reset line. The list is longer than the scroll, so it moves a line at a
  * time when the cursor goes past either end. A on a line waits for the
  * next button (or key) pressed, which takes that control; the control that
- * had it gets the old one. Back saves the player's changes to gdl.ini.
+ * had it gets the old one. Each one set, and Reset, is saved to gdl.ini at
+ * once (Back saves anything left).
  *
  * The Controls menu is the player's own (its pidx), so are the bindings it
  * changes: up to four players each have theirs. In a LAN game the lines
@@ -28,6 +30,8 @@
 #include "game/options.h"
 #include "gdl_buttons.h"
 #include "gdl_net.h"
+#include "gdl_pad_layout.h"
+#include "menu_fit.h"
 
 #define GDL_BTN_ARG 80  /* the Buttons entry; its lines are 81 on */
 #define GDL_BTN_MODE 41 /* the Buttons page's mode */
@@ -43,12 +47,15 @@ int FontHeight(int font, float scale);
 int FontStringWidth(char *s, int font, float scale);
 void AudioCursorH(void);
 void AudioBuzzer(void);
+void gdl_button_glyphs_set(int on);
+void gdl_button_words_set(int on);
 
 OPTMENU gdl_btn_options;
 
 static char btn_title[] = "Buttons";
 static char btn_entry[] = "Buttons";
 static char reset_text[] = "Reset";
+static char pictures_text[] = "Pictures";
 static char note_press[] = "Press the new button";
 static char note_press_key[] = "Press the new button or key";
 static char note_unchanged[] = "Nothing pressed, unchanged";
@@ -61,12 +68,40 @@ static OPTMENU_ENTRY controls_entries[16];
 static OPTMENU_ENTRY btn_entries[VISIBLE + 2];
 static char btn_text[VISIBLE + 1][128];
 static int player, top, last_choice, note, note_frames;
+static int cut[VISIBLE + 1]; /* line i had to be cut to fit the scroll */
 
-/* Every line of the list: the controls, then Reset. */
+/* Every line of the list: the controls, then Pictures and Reset. */
 static int total_lines(void)
 {
     int n = gdl_buttons_rows(player);
-    return (n > MAX_ROWS ? MAX_ROWS : n) + 1;
+    return (n > MAX_ROWS ? MAX_ROWS : n) + 2;
+}
+
+/* The Pictures line's choices, in the order A steps through them. */
+static const char *const pictures_values[] = {"auto", "xbox", "switch"};
+static const char *const pictures_words[] = {"Auto", "Xbox", "Switch"};
+
+static int pictures_index(void)
+{
+    const char *v = gdl_glyphs_value();
+    int i;
+
+    for (i = 0; i < 3; i++)
+        if (strcmp(v, pictures_values[i]) == 0)
+            return i;
+    return 0;
+}
+
+/* The next choice, shown at once: the button pictures, the button names
+ * here, and PLUS for START in text the game loads from now on. */
+static void pictures_step(void)
+{
+    int on;
+
+    gdl_glyphs_choose(pictures_values[(pictures_index() + 1) % 3]);
+    on = gdl_glyphs_switch();
+    gdl_button_glyphs_set(on);
+    gdl_button_words_set(on);
 }
 
 static int visible_lines(void)
@@ -93,26 +128,50 @@ static int width(const char *s)
 }
 
 /* The columns line up: each is as wide as its longest entry, plus two
- * spaces. */
-static void compose(void)
+ * spaces. Returns the widest line. */
+static int columns(int *col1, int *col2)
 {
     char pad[64], keys[64];
-    int rows = total_lines() - 1, keyed = gdl_buttons_has_keys(player);
-    int col1 = width(head_button), col2 = width(head_pad), space = width(" "), i, v = visible_lines();
+    int rows = total_lines() - 2, keyed = gdl_buttons_has_keys(player), space = width(" "), i, wkeys, wpics = 0;
 
     if (space < 1)
         space = 1;
+    *col1 = width(head_button);
+    *col2 = width(head_pad);
+    wkeys = width(head_keys);
     for (i = 0; i < rows; i++) {
         int w = width(gdl_buttons_row_label(i));
-        if (w > col1)
-            col1 = w;
+        if (w > *col1)
+            *col1 = w;
         gdl_buttons_row_pad(player, i, pad, sizeof pad);
         w = width(pad);
-        if (w > col2)
-            col2 = w;
+        if (w > *col2)
+            *col2 = w;
+        if (keyed) {
+            gdl_buttons_row_keys(player, i, keys, sizeof keys);
+            w = width(keys);
+            if (w > wkeys)
+                wkeys = w;
+        }
     }
-    col1 += space * 2;
-    col2 += col1 + space * 2;
+    if (width(pictures_text) > *col1)
+        *col1 = width(pictures_text);
+    for (i = 0; i < 3; i++)
+        if (width(pictures_words[i]) > wpics)
+            wpics = width(pictures_words[i]);
+    *col1 += space * 2;
+    *col2 += *col1 + space * 2;
+    wkeys = keyed ? *col2 + wkeys : *col2 - space * 2;
+    return *col1 + wpics > wkeys ? *col1 + wpics : wkeys;
+}
+
+static void compose(void)
+{
+    char pad[64], keys[64];
+    int rows = total_lines() - 2, keyed = gdl_buttons_has_keys(player);
+    int col1, col2, i, v = visible_lines();
+
+    columns(&col1, &col2);
     /* The column names, faded, never chosen. */
     snprintf(btn_text[0], sizeof btn_text[0], "%s", head_button);
     pad_to(btn_text[0], sizeof btn_text[0], col1);
@@ -125,7 +184,13 @@ static void compose(void)
         char *t = btn_text[i + 1];
         int line = top + i;
         size_t cap = sizeof btn_text[i + 1];
-        if (line >= rows) {
+        if (line == rows) {
+            snprintf(t, cap, "%s", pictures_text);
+            pad_to(t, cap, col1);
+            snprintf(t + strlen(t), cap - strlen(t), "%s", pictures_words[pictures_index()]);
+            continue;
+        }
+        if (line > rows) {
             snprintf(t, cap, "%s", reset_text);
             continue;
         }
@@ -139,6 +204,9 @@ static void compose(void)
             snprintf(t + strlen(t), cap - strlen(t), "%s", keys);
         }
     }
+    for (i = 0; i <= v; i++)
+        cut[i] = gdl_menu_fit_cut(btn_text[i], gdl_menu_fit_right(&gdl_btn_options) - gdl_btn_options.x,
+                                  gdl_btn_options.scale);
 }
 
 /* A copy of the Controls menu's entries with Buttons after the last; the
@@ -199,12 +267,20 @@ void gdl_btn_menu_install(void)
 
 /* DoOptions, before it starts the page for the player whose Controls menu
  * it came from: a keyboard column needs the page a little smaller and
- * further left to fit the scroll. */
+ * further left to fit the scroll, and long key names smaller again. */
 void gdl_btn_menu_prepare(int pidx)
 {
+    int col1, col2, room, i;
+
     player = pidx >= 0 && pidx < GDL_BUTTONS_PLAYERS ? pidx : 0;
     gdl_btn_options.x = gdl_buttons_has_keys(player) ? 88 : audio_options.x;
     gdl_btn_options.scale = gdl_buttons_has_keys(player) ? 0.62f : 0.7f;
+    /* Smaller still if the player's own keys need it (down to 0.5), as
+     * the page starts: its lines are laid out at this scale. Padding a
+     * column with spaces can run a space past it. */
+    room = gdl_menu_fit_right(&gdl_btn_options) - gdl_btn_options.x;
+    for (i = 0; i < 12 && columns(&col1, &col2) + 2 * width(" ") > room; i++)
+        gdl_btn_options.scale *= 0.98f;
 }
 
 /* And once it has started it. */
@@ -257,12 +333,15 @@ static void scroll(OPTMENU *menu)
  * leaving). */
 void gdl_btn_menu_do(OPTMENU *menu, int res)
 {
-    int line = top + menu->choice - 1, rows = total_lines() - 1;
+    int line = top + menu->choice - 1, rows = total_lines() - 2;
     char *msg = NULL;
 
     if (gdl_buttons_capture_row() >= 0) {
         int r = gdl_buttons_capture_poll();
         if (r == GDL_CAPTURE_BOUND) {
+            /* Saved now, not when the page closes: a game closed on the
+             * page (Android's Recents) keeps it. */
+            gdl_buttons_save(player);
             AudioCursorH();
         } else if (r == GDL_CAPTURE_CANCELLED) {
             AudioBuzzer();
@@ -273,12 +352,18 @@ void gdl_btn_menu_do(OPTMENU *menu, int res)
     } else if (res == 1) {
         scroll(menu);
         compose();
+    } else if (res > GDL_BTN_ARG && res <= GDL_BTN_ARG + VISIBLE && line == rows) {
+        /* Only what this console shows: fine in a LAN game too. */
+        pictures_step();
+        AudioCursorH();
+        compose();
     } else if (res > GDL_BTN_ARG && res <= GDL_BTN_ARG + VISIBLE) {
         if (gdl_net_active()) {
             note = 3;
             note_frames = NOTE_FRAMES;
         } else if (line >= rows) {
             gdl_buttons_reset(player);
+            gdl_buttons_save(player);
             AudioCursorH();
         } else if (gdl_buttons_capture(player, line) != 0) {
             AudioBuzzer();
@@ -304,6 +389,43 @@ void gdl_btn_menu_do(OPTMENU *menu, int res)
         int y = menu->entries[menu->nentries - 1].y + dh + 2;
         int color = (optmenu_rgb_text[0] & 0xff) << 16 | (optmenu_rgb_text[1] & 0xff) << 8 |
                     (optmenu_rgb_text[2] & 0xff);
-        DrawTextScaled(-256, y, OPTMENU_FONT, color, menu->scale * 0.8f, msg);
+        int room = gdl_menu_fit_right(menu) - gdl_menu_fit_left(menu);
+        DrawTextScaled(-256, y, OPTMENU_FONT, color, gdl_menu_fit_scale(msg, menu->scale * 0.8f, room), msg);
     }
 }
+
+/* GDL_MENU_FIT (menu_fit.c): each player's page, every line of it as the
+ * list scrolls, and the notes. */
+void gdl_btn_menu_fit_check(void)
+{
+    char *notes[] = {note_press, note_press_key, note_unchanged, note_lan};
+    char page[32];
+    int p, i;
+
+    for (p = 0; p < GDL_BUTTONS_PLAYERS; p++) {
+        int v;
+        gdl_btn_menu_prepare(p);
+        v = visible_lines();
+        snprintf(page, sizeof page, "Buttons (player %d)", p + 1);
+        for (top = 0; top + v <= total_lines(); top++) {
+            compose();
+            for (i = top ? v : 0; i <= v; i++)
+                gdl_menu_fit_line(page, btn_text[i], gdl_btn_options.x, gdl_btn_options.x + width(btn_text[i]),
+                                  &gdl_btn_options, cut[i]);
+        }
+        for (i = 0; i < 4; i++) {
+            int w = FontStringWidth(notes[i], OPTMENU_FONT, gdl_btn_options.scale * 0.8f);
+            gdl_menu_fit_line("Buttons (note)", notes[i], 256 - w / 2, 256 + w / 2, &gdl_btn_options, 0);
+        }
+        {
+            int y = gdl_menu_fit_list_y(&gdl_btn_options, v + 1), dh = gdl_menu_fit_line_height(&gdl_btn_options);
+            gdl_menu_fit_rows(page, "its lines", y, y + (v + 1) * dh, &gdl_btn_options);
+            y += (v + 1) * dh + 2;
+            gdl_menu_fit_rows(page, "the note", y,
+                              y + FontHeight(OPTMENU_FONT, gdl_btn_options.scale * 0.8f), &gdl_btn_options);
+        }
+    }
+    top = 0;
+    player = 0;
+}
+

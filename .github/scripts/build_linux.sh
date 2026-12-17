@@ -16,6 +16,6 @@ if [ "${1:-}" = deps ]; then
 fi
 
 cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-	-DGDL_GAME_C=ON -DGDL_DATA_AT_RUNTIME=ON -DGDL_FFMPEG=OFF -DGDL_NET_BUILD=ci/ci
+	-DGDL_GAME_C=ON -DGDL_DATA_AT_RUNTIME=ON -DGDL_FFMPEG=OFF -DGDL_NET_BUILD=ci/ci -DGDL_REQUIRE_HTTP=ON
 ninja -C build/linux
 ctest --test-dir build/linux --output-on-failure -j "$(nproc)"

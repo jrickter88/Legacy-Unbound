@@ -4,16 +4,21 @@
  * them, and whether the renderer takes a change at once.
  *
  * Live: the internal resolution (gl_d3d.c reads gdl_config.scale at every
- * present), the aspect (gdl_d3d_present), the screen filter, fullscreen
- * and vsync. Restart-only: 60 fps interpolation (d3d_interp.c and the
- * timer decide it once), MSAA and anisotropy (the back buffer and the
- * samplers are made at start), and the HD texture pack (the textures the
- * game has loaded stay as they were uploaded). */
+ * present), the aspect (gdl_d3d_present), the screen filter, fullscreen,
+ * vsync, MSAA (the back buffer is made again at the next present) and
+ * anisotropy (each texture takes it as it is next bound). Restart-only:
+ * 60 fps interpolation (d3d_interp.c and the timer decide it once) and
+ * the HD texture pack (the textures the game has loaded stay as they were
+ * uploaded). */
 #include "gdl_video_options.h"
 
 #include "gdl_platform.h"
 
 #include <SDL.h>
+#ifdef __ANDROID__
+#include <SDL_system.h>
+#include <jni.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +38,11 @@ typedef struct Option {
      * them, the file's own value is shown). */
     int (*running)(const struct Option *o);
     void (*apply)(const char *value);
+    /* The highest number this device is offered (NULL: all of them). */
+    int (*cap)(void);
+    /* Choice c's words when they change as the game runs (NULL: the
+     * table's). */
+    const char *(*word)(int c);
 } Option;
 
 /* The choice whose number is the largest at or below n (else the first). */
@@ -65,7 +75,29 @@ static int scale_running(const Option *o)
 }
 static void scale_apply(const char *v)
 {
-    gdl_config.scale = atoi(v);
+    gdl_config.scale = gdl_config.scale_asked = atoi(v);
+}
+static int scale_cap(void)
+{
+    return gdl_config.scale_cap > 0 ? gdl_config.scale_cap : gdl_scale_platform_max();
+}
+/* The back buffer's real pixels: as wide as the renderer draws it (wider
+ * with widescreen on) by 480 lines, at that scale; Auto with the lines it
+ * is drawing now (its width too would run off the scroll on a wide
+ * screen, src/game/menu_fit.c). */
+static const char *scale_word(int c)
+{
+    static char buf[24];
+    int n = atoi(scale_choices[c].value), w = gdl_video_view_w > 0 ? gdl_video_view_w : 640;
+
+    if (n == 0) {
+        if (gdl_video_view_scale <= 0)
+            return scale_choices[c].word;
+        snprintf(buf, sizeof buf, "Auto (%dp)", 480 * gdl_video_view_scale);
+    } else {
+        snprintf(buf, sizeof buf, "%dx%d", w * n, 480 * n);
+    }
+    return buf;
 }
 
 /* On: as wide as the window (Hor+); Off: the original 4:3. stretch or a
@@ -102,15 +134,29 @@ static int msaa_running(const Option *o)
 {
     return find_number(o, gdl_config.msaa);
 }
+static int msaa_cap(void)
+{
+    return gdl_msaa_cap();
+}
+static void msaa_apply(const char *v)
+{
+    gdl_config.msaa = atoi(v);
+}
 
 static const Choice aniso_choices[] = {{"1", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}};
 static int aniso_running(const Option *o)
 {
     return find_number(o, gdl_config.anisotropy);
 }
+static void aniso_apply(const char *v)
+{
+    gdl_config.anisotropy = atoi(v);
+}
 
 #ifndef __SWITCH__
 static const Choice onoff_choices[] = {{"1", "On"}, {"0", "Off"}};
+/* Android is always the whole screen (platform.c). */
+#ifndef __ANDROID__
 static int fullscreen_running(const Option *o)
 {
     (void)o;
@@ -120,6 +166,7 @@ static void fullscreen_apply(const char *v)
 {
     gdl_platform_set_fullscreen(atoi(v));
 }
+#endif
 static int vsync_running(const Option *o)
 {
     (void)o;
@@ -136,28 +183,75 @@ static void vsync_apply(const char *v)
 }
 #endif
 
-/* The HD texture pack (docs/hd-textures.md), from the next start. */
+/* The HD texture pack (docs/hd-textures.md), from the next start. On
+ * Android, with no pack, the line offers to import one: the launcher
+ * builds it on the PC, and the player picks it with Android's picker
+ * (HdPack.java), which copies it next to gdl.ini. */
 static const Choice hd_choices[] = {{"auto", "On"}, {"off", "Off"}};
 static int hd_running(const Option *o)
 {
     (void)o;
     return gdl_hd_textures_off() ? 1 : 0;
 }
+/* With no pack there is nothing to turn on: the line says so and doesn't
+ * step. */
+static int hd_none(void)
+{
+    return gdl_video_hd_pack && !gdl_video_hd_pack();
+}
+/* The line with no pack: the desktop's and the Switch's, and Android's,
+ * where A imports one. */
+static const char *const hd_none_words[] = {"No pack", "Import pack"};
+#ifdef __ANDROID__
+#define HD_NONE_WORD hd_none_words[1]
+#else
+#define HD_NONE_WORD hd_none_words[0]
+#endif
+static const char *hd_word(int c)
+{
+    return hd_none() ? HD_NONE_WORD : hd_choices[c].word;
+}
+#ifdef __ANDROID__
+/* GameActivity.importHdPack: the picker, over the game. */
+static void hd_import(void)
+{
+    JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+    jobject act = env ? (jobject)SDL_AndroidGetActivity() : NULL;
+    jclass cls;
+    jmethodID m;
+
+    if (!act)
+        return;
+    cls = (*env)->GetObjectClass(env, act);
+    m = (*env)->GetMethodID(env, cls, "importHdPack", "()V");
+    if (m)
+        (*env)->CallVoidMethod(env, act, m);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        fprintf(stderr, "gdl: graphics: no HD pack picker\n");
+    }
+    (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, act);
+}
+#endif
+int (*gdl_video_hd_pack)(void);
 
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static const Option options[] = {
-    {"Frame Rate", "GDL_INTERPOLATE", interpolate_choices, N(interpolate_choices), 1, interpolate_running, NULL},
-    {"Resolution", "GDL_SCALE", scale_choices, N(scale_choices), 0, scale_running, scale_apply},
-    {"Widescreen", "GDL_ASPECT", aspect_choices, N(aspect_choices), 0, aspect_running, aspect_apply},
-#ifndef __SWITCH__
-    {"Fullscreen", "GDL_FULLSCREEN", onoff_choices, N(onoff_choices), 0, fullscreen_running, fullscreen_apply},
-    {"Vsync", "GDL_VSYNC", onoff_choices, N(onoff_choices), 0, vsync_running, vsync_apply},
+    {"Frame Rate", "GDL_INTERPOLATE", interpolate_choices, N(interpolate_choices), 1, interpolate_running, NULL, NULL, NULL},
+    {"Resolution", "GDL_SCALE", scale_choices, N(scale_choices), 0, scale_running, scale_apply, scale_cap, scale_word},
+    {"Widescreen", "GDL_ASPECT", aspect_choices, N(aspect_choices), 0, aspect_running, aspect_apply, NULL, NULL},
+#if !defined(__SWITCH__) && !defined(__ANDROID__)
+    {"Fullscreen", "GDL_FULLSCREEN", onoff_choices, N(onoff_choices), 0, fullscreen_running, fullscreen_apply, NULL, NULL},
 #endif
-    {"Anti Aliasing", "GDL_MSAA", msaa_choices, N(msaa_choices), 1, msaa_running, NULL},
-    {"Anisotropic Filter", "GDL_ANISOTROPY", aniso_choices, N(aniso_choices), 1, aniso_running, NULL},
-    {"Screen Filter", "GDL_FILTER", filter_choices, N(filter_choices), 0, filter_running, filter_apply},
-    {"HD Textures", "GDL_HD_TEXTURES", hd_choices, N(hd_choices), 1, hd_running, NULL},
+#ifndef __SWITCH__
+    {"Vsync", "GDL_VSYNC", onoff_choices, N(onoff_choices), 0, vsync_running, vsync_apply, NULL, NULL},
+#endif
+    {"Anti Aliasing", "GDL_MSAA", msaa_choices, N(msaa_choices), 0, msaa_running, msaa_apply, msaa_cap, NULL},
+    {"Anisotropy", "GDL_ANISOTROPY", aniso_choices, N(aniso_choices), 0, aniso_running, aniso_apply, NULL, NULL},
+    {"Screen Filter", "GDL_FILTER", filter_choices, N(filter_choices), 0, filter_running, filter_apply, NULL, NULL},
+    {"HD Textures", "GDL_HD_TEXTURES", hd_choices, N(hd_choices), 1, hd_running, NULL, NULL, hd_word},
 };
 #define NOPTIONS N(options)
 
@@ -165,6 +259,7 @@ static struct {
     int cur;     /* the page's choice; -1 shows other_value */
     int running; /* the running game's choice when the page opened */
     int changed; /* stepped since the page opened */
+    int unsaved; /* stepped, but not in gdl.ini yet */
     char other_value[32];
 } state[NOPTIONS];
 static int started;
@@ -179,11 +274,33 @@ const char *gdl_video_option_label(int i)
     return i >= 0 && i < NOPTIONS ? options[i].label : "";
 }
 
+int gdl_video_view_w, gdl_video_view_scale;
+
+static const char *word(const Option *o, int c)
+{
+    return o->word ? o->word(c) : o->choices[c].word;
+}
+
 const char *gdl_video_option_value(int i)
 {
     if (i < 0 || i >= NOPTIONS)
         return "";
-    return state[i].cur >= 0 ? options[i].choices[state[i].cur].word : state[i].other_value;
+    return state[i].cur >= 0 ? word(&options[i], state[i].cur) : state[i].other_value;
+}
+
+void gdl_video_option_each_word(int i, void (*fn)(const char *word, void *ctx), void *ctx)
+{
+    const Option *o;
+    int c;
+
+    if (i < 0 || i >= NOPTIONS)
+        return;
+    o = &options[i];
+    for (c = 0; c < o->n; c++)
+        fn(o->word && o->word != hd_word ? o->word(c) : o->choices[c].word, ctx);
+    if (o->word == hd_word)
+        for (c = 0; c < N(hd_none_words); c++)
+            fn(hd_none_words[c], ctx);
 }
 
 int gdl_video_option_restart(int i)
@@ -198,7 +315,12 @@ int gdl_video_option_pending(int i)
 
 void gdl_video_options_open(void)
 {
-    int i;
+    int i, h = gdl_platform_screen_height();
+
+    /* The screen the window is on now, which may not be the one it
+     * started on. */
+    if (h > 0)
+        gdl_config_screen_changed(h);
 
     for (i = 0; i < NOPTIONS; i++) {
         const Option *o = &options[i];
@@ -231,16 +353,34 @@ void gdl_video_option_step(int i, int dir)
     if (i < 0 || i >= NOPTIONS)
         return;
     o = &options[i];
+    if (o->word == hd_word && hd_none()) {
+#ifdef __ANDROID__
+        hd_import();
+#endif
+        return;
+    }
     c = state[i].cur;
-    if (c < 0)
+    if (c < 0) {
         c = 0;
-    else
-        c = (c + (dir < 0 ? o->n - 1 : 1)) % o->n;
+    } else {
+        /* Past the choices above the cap (Auto, 0, is never above it). */
+        int k, cap = o->cap ? o->cap() : 0;
+        for (k = 0; k < o->n; k++) {
+            c = (c + (dir < 0 ? o->n - 1 : 1)) % o->n;
+            if (!o->cap || atoi(o->choices[c].value) <= cap)
+                break;
+        }
+    }
     state[i].cur = c;
     state[i].changed = 1;
     if (o->apply)
         o->apply(o->choices[c].value);
-    fprintf(stderr, "gdl: graphics: %s %s%s\n", o->label, o->choices[c].word,
+    /* Saved now, not when the page closes: a game closed on the page
+     * (Android's Recents) keeps it. */
+    state[i].unsaved = !gdl_config_path()[0] || gdl_setting_save(o->env, o->choices[c].value) != 0;
+    if (!state[i].unsaved && getenv(o->env) && *getenv(o->env))
+        fprintf(stderr, "gdl: graphics: %s is set in the environment, which wins over gdl.ini\n", o->env);
+    fprintf(stderr, "gdl: graphics: %s %s%s\n", o->label, word(o, c),
             o->restart && c != state[i].running ? " (after a restart)" : "");
 }
 
@@ -260,17 +400,17 @@ int gdl_video_options_close(void)
             failed = 1;
             continue;
         }
-        if (gdl_setting_save(o->env, v) == 0)
+        /* Each step saved its own (gdl_video_option_step); only one that
+         * couldn't is written again. */
+        if (!state[i].unsaved || gdl_setting_save(o->env, v) == 0) {
+            state[i].unsaved = 0;
             saved++;
-        else
+        } else {
             failed = 1;
-        /* The environment wins over the file at the next start. */
-        if (getenv(o->env) && *getenv(o->env))
-            fprintf(stderr, "gdl: graphics: %s is set in the environment, which wins over gdl.ini\n", o->env);
+        }
     }
     if (saved)
-        fprintf(stderr, "gdl: graphics: %d setting%s saved to %s\n", saved, saved == 1 ? "" : "s",
-                gdl_config_path());
+        fprintf(stderr, "gdl: graphics: %d setting%s in %s\n", saved, saved == 1 ? "" : "s", gdl_config_path());
     if (failed && !gdl_config_path()[0])
         fprintf(stderr, "gdl: graphics: no settings file (headless without GDL_CONFIG); nothing saved\n");
     return failed && !saved ? -1 : saved;

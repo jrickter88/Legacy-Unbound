@@ -155,6 +155,11 @@ if(NOT NINTENDO_SWITCH)
     target_link_libraries(test_gamemath PRIVATE m)
   endif()
   add_test(NAME gamemath COMMAND test_gamemath)
+  # The game's own options saved as they change (prefs_save.c).
+  add_executable(test_prefs_save tests/test_prefs_save.c prefs_save.c)
+  gdl_target_defaults(test_prefs_save)
+  target_include_directories(test_prefs_save PRIVATE "${PROJECT_SOURCE_DIR}/include")
+  add_test(NAME prefs_save COMMAND test_prefs_save)
 endif()
 # Rollback's write tracking (netstate_track.c, docs/netstate.md): every
 # store in the game's own code calls a hook that marks the page it writes,
@@ -280,9 +285,9 @@ add_custom_command(
 # The node-tree trace wraps two game functions with GNU ld's --wrap, which
 # the MSVC linker has no form of, so it is GCC only.
 if(MSVC)
-  add_library(gdl_game_models STATIC model_expand.c netstate_mark.c player_watch.c gfx_menu.c buttons_menu.c quick_chat.c game_wide.c wide_hold.c "${GDL_LAYOUTS_C}")
+  add_library(gdl_game_models STATIC model_expand.c netstate_mark.c player_watch.c gfx_menu.c buttons_menu.c prefs_save.c menu_fit.c quick_chat.c game_wide.c wide_hold.c "${GDL_LAYOUTS_C}")
 else()
-  add_library(gdl_game_models STATIC model_expand.c netstate_mark.c mbtree_trace.c player_watch.c gfx_menu.c buttons_menu.c quick_chat.c game_wide.c wide_hold.c
+  add_library(gdl_game_models STATIC model_expand.c netstate_mark.c mbtree_trace.c player_watch.c gfx_menu.c buttons_menu.c prefs_save.c menu_fit.c quick_chat.c game_wide.c wide_hold.c
     "${GDL_LAYOUTS_C}")
 endif()
 gdl_target_defaults(gdl_game_models)
@@ -296,8 +301,9 @@ add_dependencies(gdl_game_models gdl_gen)
 # The state hash for cross-build determinism checks (statehash.c,
 # GDL_STATEHASH, docs/statehash.md): reads the players, enemies and items
 # through the decomp's headers, so it needs the generated include tree. The
-# bot (trailer_bot.c, GDL_BOT) reads the same state.
-add_library(gdl_game_statehash STATIC statehash.c trailer_bot.c netstate.c netstate_track.c netstate_wp.c rollback.c rollback_smooth.c)
+# bot (trailer_bot.c, GDL_BOT) and CI's game rules report (gamecheck.c,
+# GDL_GAMECHECK) read the same state.
+add_library(gdl_game_statehash STATIC statehash.c gamecheck.c trailer_bot.c netstate.c netstate_track.c netstate_wp.c rollback.c rollback_smooth.c)
 # The tracker also needs the port's code that writes the game's memory for
 # it: the pads and files it fills in (fakelib, g3d_pads, xapi), the model
 # setup.
@@ -341,7 +347,7 @@ add_custom_command(OUTPUT "${GDL_UI_FONTS_C}"
   DEPENDS "${PROJECT_SOURCE_DIR}/tools/scripts/embed_files.py"
   COMMENT "Embedding the start screen's fonts"
   VERBATIM)
-add_library(gdl_game_netscreen STATIC net_screen.c net_title.c
+add_library(gdl_game_netscreen STATIC net_screen.c net_title.c netcheck.c
   "${PROJECT_SOURCE_DIR}/launcher/ui_draw.c" "${PROJECT_SOURCE_DIR}/launcher/ui_font.c"
   "${PROJECT_SOURCE_DIR}/launcher/ui_scene.c" "${PROJECT_SOURCE_DIR}/launcher/ui_net.c"
   "${PROJECT_SOURCE_DIR}/launcher/ui_notes.c" "${PROJECT_SOURCE_DIR}/launcher/ui_report.c"

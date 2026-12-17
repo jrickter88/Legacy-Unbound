@@ -6,11 +6,13 @@
  * started. So the game starts again, from the start: on the PC a new
  * gdl.exe with the same command line, then this one exits; on the Switch
  * the loader starts this gdl.nro again in the same process (envSetNextLoad;
- * where the loader can't, the game exits as before). Nothing of the game or
- * the session is left over, and the next session starts as the first did.
+ * where the loader can't, the game exits as before); on Android the app's
+ * StartAgain activity starts it in a new process once this one has gone
+ * (GameActivity.startAgain). Nothing of the game or the session is left
+ * over, and the next session starts as the first did.
  *
  * What the next run needs comes in its environment (on the Switch, as
- * GDL_NAME=value arguments, as nxlink's are):
+ * GDL_NAME=value arguments, as nxlink's are; on Android, in the intent):
  * - GDL_NET=off: the start screen, not the lobby again;
  * - GDL_NET_LAST_ROOM: the online room's code, for Join online to fill in;
  * - GDL_USER_DIR back to the player's own (a joiner played from the host's
@@ -40,6 +42,9 @@
 #include <windows.h>
 #elif defined(__SWITCH__)
 #include <switch.h>
+#elif defined(__ANDROID__)
+#include <SDL_system.h>
+#include <jni.h>
 #else
 #include <unistd.h>
 #endif
@@ -160,6 +165,38 @@ static int switch_args(char *out, size_t cap)
 }
 #endif
 
+#ifdef __ANDROID__
+extern char **environ;
+
+/* Hands every GDL_ setting of the next run to GameActivity.startAgain,
+ * which starts the app again in a new process once this one has gone. The
+ * disc image's descriptor is this process's: the next one opens its own. */
+static int android_again(void)
+{
+    JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+    jobject act = env ? (jobject)SDL_AndroidGetActivity() : NULL;
+    jobjectArray arr;
+    jmethodID m;
+    int n = 0, k = 0;
+
+    if (!act)
+        return -1;
+    for (char **e = environ; *e; e++)
+        n += strncmp(*e, "GDL_", 4) == 0 && strncmp(*e, "GDL_DISC_IMAGE=fd:", 18) != 0;
+    arr = (*env)->NewObjectArray(env, n, (*env)->FindClass(env, "java/lang/String"), NULL);
+    for (char **e = environ; arr && *e && k < n; e++)
+        if (strncmp(*e, "GDL_", 4) == 0 && strncmp(*e, "GDL_DISC_IMAGE=fd:", 18) != 0)
+            (*env)->SetObjectArrayElement(env, arr, k++, (*env)->NewStringUTF(env, *e));
+    m = arr ? (*env)->GetMethodID(env, (*env)->GetObjectClass(env, act), "startAgain", "([Ljava/lang/String;)Z") : NULL;
+    if (!m || (*env)->ExceptionCheck(env) || !(*env)->CallBooleanMethod(env, act, m, arr) ||
+        (*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 void gdl_title_restart(int code, const char *next)
 {
     const char *then = getenv("GDL_NET_THEN"), *frames = getenv("GDL_FRAMES"), *on = gdl_setting("GDL_START_SCREEN");
@@ -219,10 +256,15 @@ void gdl_title_restart(int code, const char *next)
     }
 #elif defined(__ANDROID__)
     /* The process is the app's (app_process), not a program to exec:
-     * until the app can start itself again, it closes (docs/android.md). */
-    printf("gdl: net: the game can't start itself again on Android yet; it closes\n");
-    fflush(stdout);
-    exit(code);
+     * StartAgain, in a process of its own, waits for this one to end, then
+     * starts the app again (docs/android.md). exit writes the game's files
+     * as at a Quit. */
+    if (android_again() != 0) {
+        printf("gdl: net: couldn't start the game again; it closes\n");
+        fflush(stdout);
+        exit(code);
+    }
+    exit(0);
 #else
     gdl_platform_shutdown();
     if (gdl_main_argc > 0)

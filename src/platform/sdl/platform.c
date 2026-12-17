@@ -147,10 +147,12 @@ static int open_window(void)
     }
 #endif
 #ifdef __ANDROID__
-    /* Phones and handhelds (docs/android.md): the whole screen, landscape
-     * either way up. SDLActivity otherwise lets a resizable window turn
-     * portrait, whatever the manifest says. */
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    /* Phones and handhelds (docs/android.md): the whole screen, in the
+     * device's normal landscape (SDLActivity maps "LandscapeLeft" to
+     * SCREEN_ORIENTATION_LANDSCAPE; GameActivity.setOrientationBis holds it
+     * there anyway). Both names would be sensor landscape, which ignores
+     * rotation lock and turned the Ayn Thor upside down. */
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft");
     /* Back (which many handhelds also send for a pad's B) reaches the
      * game as a key instead of closing the activity. */
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
@@ -304,6 +306,24 @@ int gdl_platform_fullscreen(void)
     return fullscreen;
 }
 
+int gdl_platform_screen_height(void)
+{
+    SDL_Rect r;
+    int h = 0, ww = 0, wh = 0, dw = 0, dh = 0;
+
+    if (!window)
+        return 0;
+    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GL_GetDrawableSize(window, &dw, &dh);
+    if (SDL_GetDisplayBounds(SDL_GetWindowDisplayIndex(window), &r) == 0 && r.h > 0) {
+        h = r.h;
+        /* Points to pixels, as the window's own drawable has them. */
+        if (wh > 0 && dh > wh)
+            h = (int)((long long)h * dh / wh);
+    }
+    return dh > h ? dh : h;
+}
+
 uint64_t gdl_platform_set_vsync(int on)
 {
     gdl_rt_release(); /* the swap interval is the context's */
@@ -365,6 +385,13 @@ int gdl_platform_init(void)
         SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
 #endif
     }
+#ifdef __ANDROID__
+    /* Face buttons by position, as on the Switch (nx_init.c): SDL's own
+     * Android mappings for Nintendo-style pads (8BitDo's, the Switch Pro
+     * Controller) go by position only with this at 0, and its Switch
+     * driver reads it too (docs/android.md, "Controllers"). */
+    SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
+#endif
     /* Alt+Tab out of fullscreen leaves the game where it is. */
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
 #ifdef __APPLE__
@@ -386,8 +413,12 @@ int gdl_platform_init(void)
     } else if (open_window() != 0 && !gdl_config.headless) {
         return -1;
     }
-    if (!gdl_config.headless)
+    if (!gdl_config.headless) {
+        /* Scale and MSAA choices above what this screen and GPU need
+         * (docs/pc-settings.md); headless runs keep what they ask for. */
+        gdl_config_apply_caps(gdl_platform_screen_height(), gdl_config.gpu_size);
         SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+    }
     gdl_vpad_init();
     open_audio();
     /* After the GL context and audio, whose drivers may set their own. */
@@ -580,6 +611,22 @@ static void fullscreen_test(void)
         next++;
 }
 
+/* An event after which the window may be on another screen. */
+static int screen_event(const SDL_Event *ev)
+{
+    if (ev->type == SDL_WINDOWEVENT)
+        return ev->window.event == SDL_WINDOWEVENT_SIZE_CHANGED
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+               || ev->window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED
+#endif
+            ;
+#if SDL_VERSION_ATLEAST(2, 0, 9)
+    return ev->type == SDL_DISPLAYEVENT;
+#else
+    return 0;
+#endif
+}
+
 int gdl_platform_poll(void)
 {
     SDL_Event ev;
@@ -601,6 +648,10 @@ int gdl_platform_poll(void)
             if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
                 mac_sync_fullscreen();
 #endif
+            /* Another screen (a handheld plugged into a TV, the window
+             * moved to another monitor): the Resolution cap is its own. */
+            if (!gdl_config.headless && screen_event(&ev))
+                gdl_config_screen_changed(gdl_platform_screen_height());
             gdl_pad_event(&ev);
         }
         /* Suspended: no frames, presents or game time until focus is back. */

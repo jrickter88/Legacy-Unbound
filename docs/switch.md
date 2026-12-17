@@ -388,6 +388,11 @@ Docked play (a larger picture) wasn't measured. A `gdl.ini` written by an
 older build keeps its `anisotropy = 1`; Options > Graphics > Anisotropic
 Filter changes it (after a restart).
 
+Caps (docs/pc-settings.md, "Caps per device"): Resolution up to 3x
+(1920x1440 at 4:3, more than enough handheld and docked) and MSAA up to
+2x, since 4x drops it to 44 pictures a second (above). A `gdl.ini` with
+`msaa = 4` or 8 is lowered to 2 and written back at start.
+
 ## Movies (gdl.nro)
 
 `gdl.nro` plays the game's movies with the port's player and a static LGPL

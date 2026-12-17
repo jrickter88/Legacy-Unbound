@@ -10,10 +10,11 @@
 - [movies.md](movies.md): the game's movies in the 64-bit builds: the port's player, the GL overlay, the LGPL FFmpeg build, tests and results
 - [android.md](android.md): the Android build (phones and handhelds): SDL2's activity, OpenGL ES 3.2 with the emulator's 3.0 fallback, the disc over adb, screen shapes, tools/scripts/android.py
 - [switch.md](switch.md): the Nintendo Switch build: packages, building, SD card layout, the smoke NRO, hardware checks
-- [cross-save.md](cross-save.md): moving saves between devices: Export, Import and Restore a backup in the game and the launcher, the .lus bundle, backups
+- [cross-save.md](cross-save.md): moving saves between devices: Export, Import and Restore a backup, upload codes and sync, in the game and the launcher, the .lus bundle, backups
 - [report.md](report.md): Report a problem in the game and the launcher, what a report holds, the .lur bundle, the report service and its alerts, the issue forms
 - [updater.md](updater.md): versions, release feed and self-updates of the launcher and gdl.nro; tools/release.py
 - [release.md](release.md): the release checklist: build, stage, install, first run, update and binary checks on Windows, the Switch, Linux and the Mac
+- [release-checklist.md](release-checklist.md): the docs, release notes and device checks every release needs, and the replies after publishing
 - [symbols.md](symbols.md): each release's debug symbols, kept private, and tools/symbolize.py for players' crash reports
 - [hotfix.md](hotfix.md): a hotfix release from a release branch with tools/hotfix.py
 - [load-speed.md](load-speed.md): boot and level-load time on the PC and the Switch, GDL_LOAD_STATS, and what made loads faster

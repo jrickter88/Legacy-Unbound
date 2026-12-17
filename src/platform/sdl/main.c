@@ -63,12 +63,13 @@ static void find_disc(void)
      * can write. */
     {
         const char *in = SDL_AndroidGetInternalStoragePath(), *ext = SDL_AndroidGetExternalStoragePath();
-        const char *log = getenv("GDL_LOG");
+        const char *log = getenv("GDL_LOG"), *again = getenv("GDL_RESTARTED");
         if (in && chdir(in) != 0)
             fprintf(stderr, "gdl: can't work in %s\n", in);
         /* Nothing reads an app's stdout: the log goes to GDL_LOG, else
-         * gdl.log there (adb shell run-as <package> cat files/gdl.log). */
-        if (freopen(log && *log ? log : "gdl.log", "w", stdout)) {
+         * gdl.log there (adb shell run-as <package> cat files/gdl.log).
+         * Started again after a netplay session (net_title.c), it goes on. */
+        if (freopen(log && *log ? log : "gdl.log", again && *again ? "a" : "w", stdout)) {
             setvbuf(stdout, NULL, _IONBF, 0);
             dup2(fileno(stdout), fileno(stderr));
             setvbuf(stderr, NULL, _IONBF, 0);
@@ -118,6 +119,28 @@ static void android_quick_exit(void)
 {
     fflush(NULL);
     _exit(0);
+}
+
+/* That alone still lost about one exit in three to the same abort, most
+ * often when starting again after netplay (the activity pauses, so hwui's
+ * task threads are busy): exit runs every exit handler newest first, and
+ * the static destructors of libraries loaded after main registered
+ * android_quick_exit ran before
+ * it, destroying a mutex hwuiTask0 then took. Every exit in libmain.so
+ * (the game's Quit below, net_title.c's start again) comes here instead
+ * (-Wl,--wrap=exit, CMakeLists.txt), which runs only the handlers
+ * libmain.so registered (the game's own: its files, the goodbye to the
+ * session, SDL's shutdown), newest first; the last of them is
+ * android_quick_exit. */
+extern void *__dso_handle;
+void __cxa_finalize(void *dso);
+void __wrap_exit(int code);
+
+void __wrap_exit(int code)
+{
+    (void)code;
+    __cxa_finalize(&__dso_handle);
+    android_quick_exit();
 }
 #endif
 

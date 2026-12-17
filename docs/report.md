@@ -86,7 +86,7 @@ Never saves (`user/`), the game's files, disc images or HD texture packs.
 
 ## The bundle (.lur)
 
-Our own format, not a zip, so the service can check it without a general
+A format of its own, not a zip, so the service can check it without a general
 archive reader:
 
 ```
@@ -159,10 +159,10 @@ Problem reports are above: nothing is sent without the player choosing to
 send it. Cross-save (docs/cross-save.md) uses the same service:
 
 > **Save sync.** When you pick Upload saves, the game sends your save slots
-> (character names, classes, levels, stats and items, about 90 KB) to our
+> (character names, classes, levels, stats and items, about 90 KB) to my
 > server over HTTPS. Nothing else is sent: no account, no device name, no
 > disc data. The server encrypts the saves with your code and keeps only a
-> scrambled form of the code, so we cannot read them without it. Anyone who
+> scrambled form of the code, so I can't read them without it. Anyone who
 > has your code can download the saves until it expires, so share it only
 > with yourself. Saves are deleted 3 days after upload, after 10 downloads,
 > or when you pick Delete from server, whichever comes first. Encrypted
@@ -257,3 +257,39 @@ PR. Delete the folder when you're done.
 - `server/report`: every limit, malformed, oversized and zip-bomb input,
   the alerts' cooldown and the GitHub poller against a fake server, and a
   fuzz test of the bundle parser (`go test -fuzz FuzzParseBundle`).
+
+### The game's own online features in CI
+
+Every game build CI makes for a platform that ships configures with
+`GDL_REQUIRE_HTTP=ON` (`src/update/CMakeLists.txt`): a build with no HTTP
+(no switch-curl, no libcurl headers, a platform with no backend yet) stops
+at its configure, rather than shipping with reports, cross-save codes,
+sync and updates that all quietly fail. The configure prints the backend
+(`gdl: HTTP: winhttp`, `libcurl`, `switch-curl` or `android-java`; a new
+backend sets `GDL_HTTP_BACKEND` there). ci.py passes it for pc64, the Mac
+and the Switch, `linux_sysroot.py` for the Linux release, the public
+tree's Linux build too, and the Android app's `build.gradle` for every
+APK.
+
+`GDL_NETCHECK=<url>` (`src/game/netcheck.c`, off unless set) makes the game
+build itself, before it needs the disc, send a report, upload saves for a
+one-off code and redeem it, push, pull, pair and forget a sync key, and
+check the release feed at `GDL_UPDATE_URL`, with the same calls as the
+start screen's pages, then exit 0 or 1 with a line each:
+
+```
+gdl: netcheck: report: ok (mac 1.0.0, 1 files, 342 bytes: LU-ZPQ6N-4N42G)
+```
+
+It never sends to the project's service: everything goes to `<url>`, and
+the update check is skipped without `GDL_UPDATE_URL`.
+`tools/scripts/netcheck.py --exe <gdl>` runs it against
+`tools/scripts/mock_report_server.py`, a standard-library stand-in for the
+service that reads its rules (the platform list, the file names, the
+version rule, the limits, the code alphabet) from `server/report`'s Go
+source, so the two can't drift, and checks every request as the service
+does; `--self-test` first checks that it refuses what the service refuses.
+The feed is `tools/update_mock_server.py`'s. ci.py runs it after the pc64
+build (WinHTTP) and the Mac build (libcurl), about 2 s each. On Android
+the same driver runs on the emulator in ci.py's `android` step
+(docs/android.md, "CI").

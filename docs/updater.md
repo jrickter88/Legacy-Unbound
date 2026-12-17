@@ -240,6 +240,7 @@ and packaged on the Mac (docs/macos.md), in a checkout at the same commit:
 ```sh
 cmake -S . -B build/macr -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGDL_GAME_C=ON \
   -DGDL_DATA_AT_RUNTIME=ON -DGDL_FETCH_SDL2=ON -DGDL_VERSION=1.2.0
+ninja -C build/macr gdl_gen
 ninja -C build/macr
 python3 tools/scripts/package_macos.py --build build/macr --out build/macr/dist
 ```
@@ -275,7 +276,9 @@ Linux folder's included, for the game's data tables (`--publish` needs it),
 and gdl.nro's NACP must name Legacy Unbound at the version with an empty
 romfs. The default is a dry run that prints what would be
 uploaded. `--publish` uploads them as a draft release through gh, for
-the owner to publish by hand.
+the owner to publish by hand, and only once both machines'
+`tools/rc_check.py` statuses passed these very files (docs/release.md,
+"6. The release-candidate gate"); `--skip-rc-check` is for emergencies.
 
 ## Tests
 

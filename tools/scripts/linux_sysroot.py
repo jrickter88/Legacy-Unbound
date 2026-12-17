@@ -118,7 +118,7 @@ def configure(sysroot, build, extra):
     args = ["cmake", "-S", ROOT, "-B", build,
             "-G", "Ninja" if shutil.which("ninja") else "Unix Makefiles",
             "-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DGDL_GAME_C=ON", "-DGDL_DATA_AT_RUNTIME=ON",
-            "-DGDL_FETCH_SDL2=ON", "-DGDL_FFMPEG=ON", "-DOpenGL_GL_PREFERENCE=LEGACY",
+            "-DGDL_FETCH_SDL2=ON", "-DGDL_FFMPEG=ON", "-DGDL_REQUIRE_HTTP=ON", "-DOpenGL_GL_PREFERENCE=LEGACY",
             "-DOPENGL_gl_LIBRARY=" + GL_LIB, "-DOPENGL_glx_LIBRARY=" + GLX_LIB, "-DOPENGL_INCLUDE_DIR=/usr/include",
             "-DCMAKE_PREFIX_PATH=" + usr,
             "-DCMAKE_LIBRARY_PATH=" + os.path.join(usr, "lib", "x86_64-linux-gnu"),

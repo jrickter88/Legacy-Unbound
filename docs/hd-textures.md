@@ -25,7 +25,8 @@ from it in `disc` (the folder when both are there).
    textures are on" (it turns **In the game** back on if it was off). Both
    steps keep going while the player looks at other pages, and **Stop**
    ends either. **In the game** turns the pack off and on again without
-   deleting it. Players never fetch the upscaler on its own any more: in
+   deleting it; until a pack is built it says "No pack" and is greyed out,
+   as Options > Graphics > HD Textures is in the game. Players never fetch the upscaler on its own any more: in
    LU issue #2 a player did that, saw "Upscaler ready" and thought the
    textures were made.
 2. **Build for the Switch**: a 2x pack, which fits the Switch's memory. It
@@ -35,6 +36,17 @@ from it in `disc` (the folder when both are there).
    of the SD card (**Open the folder** shows it), or, with the card in the
    PC, click **Copy to E:**. The game finds
    `sdmc:/switch/gdl/hd-textures.gtp` by itself.
+3. **Android**: copy a pack to the device (the Switch's 2x pack is the one
+   to use: most Android GPUs have no BC7, so the game decodes the pack's
+   textures to 4 bytes a pixel there, and a 4x pack needs a lot of
+   memory). In the game, Options > Graphics > HD Textures shows **Import
+   pack** while there is none: it opens Android's file picker, and the
+   pack picked is checked and copied next to `gdl.ini` in the app's own
+   folder. A long press on the app's icon, **Import HD textures**, does the
+   same before the game starts, and also replaces a pack already there.
+   The game uses the pack from its next start (close the app in Recents
+   if it is running). With adb, `adb push hd-textures.gtp
+   /sdcard/Android/data/org.legacyunbound.game/files/` works too.
 
 Each texture goes through the upscaler model the port picked for it
 (below). Players choose only the **Style** at the top of the page:
@@ -61,7 +73,7 @@ Textures, from the next start.
 
 | `gdl.ini` | Variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `[video] hd_textures` | `GDL_HD_TEXTURES` | `auto` | `auto`: `hd-textures.gtp` next to `gdl.ini`, then (on the Switch) in the app's folder; `off`; or a pack's path |
+| `[video] hd_textures` | `GDL_HD_TEXTURES` | `auto` | `auto`: `hd-textures.gtp` next to `gdl.ini`, then (on the Switch) in the app's folder, or (on Android) in its external files folder; `off`; or a pack's path |
 | `[video] hd_style` | `GDL_HD_STYLE` | `classic` | the style the launcher's next build makes: `classic` or `detailed`. Only the launcher reads it; the game draws whatever pack it finds |
 
 Headless runs have no `gdl.ini`, so they never load a pack unless

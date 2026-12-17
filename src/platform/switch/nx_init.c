@@ -91,6 +91,14 @@ int gdl_nx_sockets(void)
     return have_sockets ? 0 : -1;
 }
 
+/* Online play's resume token (src/platform/xdk/xapi/net.c): bytes from
+ * libnx's random source, a CSPRNG the kernel's entropy seeds. */
+int gdl_nx_random(void *out, size_t n)
+{
+    randomGet(out, n);
+    return 1;
+}
+
 /* The sockets down now, not at exit, unless nxlink's log still needs
  * them: before an update hands over to the next NRO, whose loader runs in
  * this same process (src/game/net_screen.c). */

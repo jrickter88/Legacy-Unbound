@@ -48,6 +48,32 @@ if(GIT_FOUND AND NOT GDL_NET_BUILD)
   if(gdl_port_rev AND gdl_decomp_rev)
     set(GDL_NET_BUILD_ID "${gdl_port_rev}/${gdl_decomp_rev}")
   endif()
+  # Configure again when either checkout moves to another commit, or a
+  # build folder that is reused keeps the id of its first configure: Gradle
+  # reruns CMake only when its arguments change, and a desktop folder only
+  # on a CMakeLists change. logs/HEAD grows at every commit, checkout and
+  # reset; HEAD and the branch's loose ref are there for a checkout
+  # without reflogs.
+  foreach(gdl_dir "${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/decomp")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --symbolic-full-name HEAD
+                    WORKING_DIRECTORY "${gdl_dir}" OUTPUT_VARIABLE gdl_ref
+                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    set(gdl_git_files HEAD logs/HEAD)
+    if(gdl_ref MATCHES "^refs/")
+      list(APPEND gdl_git_files "${gdl_ref}")
+    endif()
+    foreach(gdl_f IN LISTS gdl_git_files)
+      execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --git-path "${gdl_f}"
+                      WORKING_DIRECTORY "${gdl_dir}" OUTPUT_VARIABLE gdl_path
+                      OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+      if(gdl_path)
+        get_filename_component(gdl_path "${gdl_path}" ABSOLUTE BASE_DIR "${gdl_dir}")
+        if(EXISTS "${gdl_path}")
+          set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gdl_path}")
+        endif()
+      endif()
+    endforeach()
+  endforeach()
 endif()
 if(GDL_NET_BUILD_ID STREQUAL "unknown")
   message(WARNING "gdl: no build id (git couldn't read this checkout): netplay only with other "
@@ -96,6 +122,7 @@ gdl_xapi_test(store)
 gdl_xapi_test(savebundle)
 # LAN play's packets: protocol 2's header and the 1,200-byte cap (net_wire.c).
 gdl_xapi_test(net)
+gdl_xapi_test(resume)
 # A session's log of final frames, for catching a console up (net_log.c).
 gdl_xapi_test(net_log)
 gdl_xapi_test(timer)

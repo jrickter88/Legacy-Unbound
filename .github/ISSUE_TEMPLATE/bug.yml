@@ -29,6 +29,24 @@ body:
         - Android
     validations:
       required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Android device
+      description: Only for Android. Which device were you playing on? Name the model in "What happened?" too.
+      options:
+        - AYN Odin (Odin 2 / 2 Mini / 2 Portal / 3)
+        - AYN Thor
+        - Retroid Pocket
+        - Anbernic
+        - Ayaneo
+        - Logitech G Cloud
+        - Another handheld
+        - Samsung Galaxy phone or tablet
+        - Google Pixel phone or tablet
+        - Another phone
+        - Another tablet
+        - Android TV or Google TV box
   - type: input
     id: version
     attributes:

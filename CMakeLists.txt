@@ -254,6 +254,7 @@ add_library(gdl_platform STATIC
   src/platform/xdk/xdk_mem.c
   src/platform/xbe.c
   src/platform/button_words.c
+  src/platform/pad_layout.c
   src/platform/portable.c)
 gdl_target_defaults(gdl_platform)
 target_compile_definitions(gdl_platform PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -313,6 +314,9 @@ if(GDL_ANDROID)
   set_target_properties(gdl PROPERTIES OUTPUT_NAME main)
   gdl_target_defaults(gdl)
   target_link_libraries(gdl PRIVATE gdl_platform)
+  # Every exit in libmain.so runs only its own exit handlers, then ends the
+  # process (main.c's __wrap_exit).
+  target_link_options(gdl PRIVATE -Wl,--wrap=exit)
 else()
 add_executable(gdl src/platform/sdl/main.c src/platform/sdl/disc_find.c)
 gdl_target_defaults(gdl)
@@ -446,6 +450,15 @@ add_test(NAME platform_invite COMMAND platform_invite)
 add_executable(platform_gamescope src/platform/sdl/tests/test_gamescope.c src/platform/sdl/gamescope.c)
 gdl_target_defaults(platform_gamescope)
 add_test(NAME platform_gamescope COMMAND platform_gamescope)
+
+# Controllers' face-button layouts: the table, the A/B swap of SDL's
+# mapping, and auto glyphs, on a virtual pad (src/platform/pad_layout.c).
+add_executable(platform_pad_layout src/platform/sdl/tests/test_pad_layout.c)
+gdl_target_defaults(platform_pad_layout)
+target_link_libraries(platform_pad_layout PRIVATE gdl_platform)
+target_compile_definitions(platform_pad_layout PRIVATE SDL_MAIN_HANDLED _CRT_SECURE_NO_WARNINGS)
+add_test(NAME platform_pad_layout COMMAND platform_pad_layout)
+set_tests_properties(platform_pad_layout PROPERTIES ENVIRONMENT "GDL_HEADLESS=1;SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 
 # The settings file: written with defaults, read back, overridden by the
 # environment, and ignored by headless runs (src/platform/sdl/config.c).

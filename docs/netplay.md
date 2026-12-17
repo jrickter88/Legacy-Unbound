@@ -33,7 +33,8 @@ B on the Switch, A or Z on the PC; Enter or + works too).
   own disk. Nothing another console sends is ever written to this one's
   storage; see "Each player's own characters" below. Alone, the host's
   saves keep their own slots, as outside a session.
-- Every console needs the same version of the game. A joiner whose host
+- Every console needs the same version of the game (0.9.6 doesn't play with
+  0.9.5 or older). A joiner whose host
   has another one (or whose host is full) shows "The host is on a
   different version" ("The game is full") with what to do, until a button
   is pressed; then it goes back to the start screen. Started straight into
@@ -77,7 +78,11 @@ B on the Switch, A or Z on the PC; Enter or + works too).
   + on the Switch; Escape and Enter on the PC's keyboard). A joiner who
   leaves (or whose console stays silent for the `[net] timeout`, 20
   seconds) drops out on every console at the same frame, and the others
-  play on. When the host leaves (or goes quiet for 3 seconds), the others
+  play on: their character leaves the level as one who quits
+  (`inactivate_player`, from the frame end where the session first lacks
+  them; src/game/entry.c), so no console asks for their controller back.
+  Before 0.9.6 every console stopped on "Please reconnect the controller"
+  instead (Legacy-Unbound issue 7). When the host leaves (or goes quiet for 3 seconds), the others
   play on too: the lowest-numbered player left becomes the host and everyone
   sees "The host left. Player 2 is the host now." for a moment (Host
   migration, below); the host that left goes to its start screen. A host
@@ -103,6 +108,14 @@ B on the Switch, A or Z on the PC; Enter or + works too).
   last room's code filled in; on a LAN, Join a LAN game finds the host as
   before. Coming back within five minutes from the same address, it is the
   same player number again.
+- **Taking back a dropped seat (online).** A joiner dropped by the timeout
+  can come back to its own seat while the game is still under way: Join
+  online with the same room code within five minutes, from the same user
+  folder. It catches up as a new player does (next), then plays on as the
+  same player number, also when the host closed the room to newcomers. A
+  player who left on purpose or was removed can't, nor can anyone else take
+  the seat, and it isn't kept when the host changes. On a LAN a dropped
+  player waits for the host's lobby.
 - **Joining a game under way.** Join online with the room's code, or Join
   a LAN game, works while the host is mid-game too. The console shows
   "Joining the game" while it catches up: it plays the session from its
@@ -111,7 +124,8 @@ B on the Switch, A or Z on the PC; Enter or + works too).
   without a pause (a second at most while it joins). Catching up takes
   about 4 s per 6,000 frames (three and a half minutes) of play on a PC,
   and about 17 s on a Switch. Only a player number no one has had in this
-  game can be taken, one console at a time, and not while the room is
+  game can be taken (or one's own dropped seat, above), one console at a
+  time, and not while the room is
   closed or full; otherwise it shows "The game has already started" and
   can try again once the host is back in its lobby.
 
@@ -389,7 +403,9 @@ rollback (docs/rollback.md) running it ahead of pads that are late.
   (src/game/net_title.c): the socket closes and the room is left first,
   then the PC starts a new gdl.exe with the same command line and exits,
   and the Switch has the loader start this gdl.nro again (`envSetNextLoad`;
-  a loader that can't closes the game as before). The next run gets
+  a loader that can't closes the game as before), and Android starts the
+  app again in a new process (docs/android.md, "Back to the start screen
+  after netplay"). The next run gets
   `GDL_NET=off` (the start screen, not the lobby again), the player's own
   `GDL_USER_DIR` back (from older builds, where a joiner played from
   `<user>/netplay/`), the last
@@ -419,8 +435,15 @@ rollback (docs/rollback.md) running it ahead of pads that are late.
   welcomes a mid-game hello as in the lobby (the same build, sim settings,
   closed and full checks) into a seat no player has had in this session:
   online the room's place for it, if it is one. A seat whose player left
-  stays empty, because the session's log would write that player's saves
-  over the new one's on the console catching up. It sends its characters
+  stays empty for anyone new, because the session's log would write that
+  player's saves over the new one's on the console catching up. Online, a
+  player dropped by the timeout gets its own seat back (net_resume.h): every
+  lobby hello carries a random 16-byte token, kept per room in the joiner's
+  user folder (`rejoin-<room>.dat`), and a mid-game hello with the seat's
+  token within five minutes of the drop reclaims it. A deliberate leave, a
+  reclaim or a new session closes that window, and only the host that
+  dropped the player knows it. `tools/scripts/net_reclaim.py` tests it. A
+  joining console sends its characters
   (`T_CHARS`), then gets the saves the session started with plus the
   characters of every player who joined mid-game since (`T_BLOB`), and
   `T_LATE`: the session's first delay and players, the start saves' hash,

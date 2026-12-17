@@ -24,8 +24,8 @@ Switch, Linux and Mac builds are unchanged.
 ## Not yet on Android
 
 - Touch controls.
-- Starting again after a netplay session (`net_title.c`): the game closes
-  instead.
+- Getting exported saves (`.lus`) off the device: they stay in the app's
+  internal folder ([cross-save.md](cross-save.md)). Upload saves and Sync work.
 
 ## Release builds
 
@@ -55,9 +55,16 @@ redirect, the SHA256SUMS check and Android's "allow installs from this app"
 prompt. The install itself waits on that setting, which is the player's to
 turn on.
 
+The game's own requests (Report a problem, sync codes: src/report) go
+through `NativeHttp.java`, Java's HttpURLConnection called from
+`update_http.c` over JNI, since the NDK has no HTTP client of its own. One
+call there is one request; the C follows a get's redirects and reads the
+body in pieces, so progress and cancel work as on the other builds.
+
 A long press on the app's icon has **Change game files** (shortcuts.xml),
 which asks again. A picked image then wins over a copied folder; a newly
-copied folder replaces the old one and forgets the image.
+copied folder replaces the old one and forgets the image. The same menu has
+**Import HD textures** ([hd-textures.md](hd-textures.md), "Android").
 
 ## Movies
 
@@ -91,7 +98,30 @@ UI threads still ran, and one aborted on a mutex they had destroyed
 (`FORTIFY: pthread_mutex_lock called on a destroyed mutex`, SIGABRT in
 `hwuiTask0`), logged as a crash on every Quit. main.c's first exit handler
 now ends the process with `_exit` once the game's own handlers have run
-(its files written); the exit status isn't kept.
+(its files written); the exit status isn't kept. That still lost about one
+exit in three when starting again after netplay: the destructors of
+libraries loaded after main started ran before it, while the pausing
+activity kept hwui's task threads busy. So every `exit` in libmain.so goes
+to main.c's `__wrap_exit` (`-Wl,--wrap=exit`), which runs only the exit
+handlers libmain.so registered (`__cxa_finalize` on its own DSO), the
+last of them that `_exit`.
+
+## Back to the start screen after netplay
+
+The game can't go back to its first frame in place, so after a netplay
+session it starts again (net_title.c, docs/netplay.md "Leaving"), as the
+PC starts a new gdl.exe. An app's process can't exec itself, so
+`GameActivity.startAgain` (called over JNI with every `GDL_` setting of
+the next run) starts `StartAgain`, an activity in a process of its own
+(`:again`), and the game exits as at a Quit. StartAgain waits for the
+game's process to end (5 s at most, then ends it), starts `DiscActivity`
+with the settings (the `envv` extra, a string array, since the values hold
+`;`), and ends its own process. DiscActivity opens the disc again, skips
+the update check, and starts the game in a new task (`CLEAR_TASK`), which
+sets them before SDL starts: `GDL_NET=off` (or the host's lobby again),
+`GDL_RESTARTED=1` (gdl.log goes on), the player's own user folder. The
+disc image's descriptor (`GDL_DISC_IMAGE=fd:N`) is the old process's, so
+it isn't passed on.
 
 ## Build
 
@@ -210,9 +240,11 @@ python3 tools/scripts/statehash_diff.py build/android-run/statehash.txt <pc64 ru
 Android handhelds (Anbernic, Retroid, AYN, Ayaneo) are first-class
 targets, not just phones.
 
-- Landscape only, either way up (`SDL_HINT_ORIENTATIONS`; SDLActivity
-  otherwise lets a resizable window turn portrait whatever the manifest
-  says), and the whole screen, immersive.
+- Landscape only, fixed to the device's normal way up (the manifest's
+  `landscape`, `SDL_HINT_ORIENTATIONS` and `GameActivity.setOrientationBis`),
+  and the whole screen, immersive. Phones no longer flip when turned over,
+  on purpose: sensor landscape ignored rotation lock and turned the Ayn
+  Thor upside down.
 - Back is trapped (`SDL_HINT_ANDROID_TRAP_BACK_BUTTON`): many handhelds
   send it for a pad's B too, and it would close the activity.
 - No touchscreen required (`android.hardware.touchscreen`
@@ -223,17 +255,9 @@ targets, not just phones.
   mapper) shows up as a second pad that repeats the built-in one and was
   listed first, taking player 1: it is skipped (pad.c).
 - Face buttons go by position, as on every platform: the bottom one is
-  the Xbox's A, the right B, the left X, the top Y, whatever the labels.
-  Most Android pads report that way already. Built-in pads whose key layout
-  follows the printed letters are listed in pad.c (`label_ab_pads`, by
-  vendor, product and name), and their A and B are swapped in SDL's own
-  mapping for the device (`SDL_GameControllerAddMapping`), so the game,
-  the menus and the button pictures all agree. The RG552 (vendor 0x484b,
-  product 0x1101, `retrogame_joypad`, Nintendo-style labels with A on the
-  right) is the first: its key layout gives the right button BUTTON_A and
-  the bottom BUTTON_B, so pressed by label A, B, X, Y came in as A, B, Y, X;
-  only A and B needed swapping. The log says so (`gdl: pad: ...: A and B
-  swapped to go by position`).
+  the Xbox's A, the right B, the left X, the top Y, whatever the letters.
+  Pads that report by letter are put right, and the button pictures follow
+  the letters on the pad: see "Controllers" below.
 - Screen shapes: `[video] aspect = auto` draws at the screen's own shape
   (up to 32:9) and letterboxes the rest, as in a window on the PC. On the
   emulator with `adb shell wm size`:
@@ -249,6 +273,82 @@ targets, not just phones.
 
 The game's own 2D screens (title, menus) stay 4:3 and are pillarboxed;
 3D scenes widen.
+
+## Controllers
+
+Most Android pads report their face buttons by position: Android's own
+key layouts for Xbox, PlayStation and Switch Pro pads give the bottom
+button `BUTTON_A`, whatever is printed on it. Handhelds with Nintendo-style
+letters (A on the right, B at the bottom) often report by letter instead,
+so the printed A came in as the Xbox's A, and the game's confirm sat on
+the right. Two things put that right (`src/platform/pad_layout.c`,
+`include/gdl_pad_layout.h`):
+
+- `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0`, as on the Switch
+  (`platform.c`): SDL 2.32's own Android mappings for 8BitDo pads, iBuffalo
+  pads and old-Android Switch Pro Controllers go by position only then.
+- A table of the pads SDL doesn't know. For one that reports by letter,
+  pad.c swaps A and B (and X and Y where needed) in SDL's mapping for the
+  device when it opens (`SDL_GameControllerAddMapping`), so the game, the
+  menus and the button pictures agree. Only a pair still at SDL's Android
+  default (`a:b0,b:b1`, `x:b2,y:b3`) is swapped: a pad SDL's list already
+  maps by position, or one opened a second time, isn't swapped back. The
+  log says what it did (`gdl: pad: <name>: A and B swapped to go by
+  position`).
+
+SDL_GameControllerDB's Android rows can't simply be loaded: SDL 2.32 makes
+an Android pad's GUID from its vendor and product ids plus the buttons and
+axes it reports, and most of the database's rows for handhelds date from
+SDL builds that used the name instead, so they never match. The table
+matches by ids and by name.
+
+The button pictures: `[controller] glyphs` is `auto` on Android (a new
+gdl.ini, and an older one's `xbox`, written out when there was no other
+choice, once: settings version 8). Auto shows the Switch's buttons, by
+position as the Switch build does (B, A, Y, X on the bottom, right, left
+and top), when the first pad SDL lists at start (the built-in one on a
+handheld) has Nintendo-style letters, and the Xbox's otherwise. The log
+says which (`gdl: glyphs: auto: ...`). Options > Controls > Buttons >
+Pictures steps it (Auto, Xbox, Switch), saves it to gdl.ini and changes
+the pictures at once (docs/pc-settings.md). A pad connected after start
+doesn't change what Auto picked.
+
+Devices with a layout setting of their own: AYN's controller style (Odin
+or Xbox) and Retroid's (Nintendo or Xbox) change the pad's product id, so
+the table tells the two apart and only the by-letter style is swapped; the
+printed letters stay Nintendo-style either way, so the pictures do too.
+Anbernic's NS / Xbox mode tile isn't known to change the ids; on those, if
+the buttons come out wrong, Options > Controls > Buttons sets them per
+player.
+
+| Device | Android name, ids | Letters | Reports by | Here | Source |
+|---|---|---|---|---|---|
+| Anbernic RG552 | `retrogame_joypad`, 484b:1101 | Nintendo | A/B by letter, X/Y by position | A/B swapped | checked on the device |
+| AYN Odin | `Odin Controller`, 2020:0111 | Nintendo | letter (both pairs) | both swapped | RetroArch autoconfig `Odin_Controller.cfg`, SDL_GameControllerDB |
+| AYN Odin, Xbox style | `Odin Controller`, 2020:0112 | Nintendo | position | letters only | RetroArch autoconfig |
+| AYN Odin 2, 2 Portal, 2 Mini | `Odin Controller` (unchecked) | Nintendo (unchecked) | unchecked | as the Odin, by name | unchecked |
+| AYN Thor | `Thor Controller` (unchecked) | unchecked | unchecked | not in the table | a community app's source |
+| Retroid Pocket 2S, 4, 4 Pro, 5, Mini, Flip 2 | `Retroid Pocket Controller` (2022:3001 on the 5) | Nintendo | letter (both pairs) | both swapped | RetroArch `Retroid_Pocket_5.cfg` (the 5); the others unchecked, same name |
+| Retroid Pocket, Xbox style | `Xbox Wireless Controller`, 2022:3002 | Nintendo | position | letters only | RetroArch `Retroid_Pocket_5_Xbox.cfg` |
+| Retroid Pocket 2+ | `Retroid Pocket 2 Plus Controller`, 2022:0111 | Nintendo | letter | both swapped | RetroArch autoconfig |
+| Retroid Pocket 3, 3+ | `Retro Station Controller`, 2022:0112 (the 3) | Nintendo | letter | both swapped | RetroArch autoconfig (the 3; the 3+ unchecked) |
+| Anbernic RG556, RG557, RG406H, RG406V, RG Cube, RG477M | unchecked | Nintendo | unchecked (a database row "Anbernic Handheld" reports A/B by letter, X/Y by position, as the RG552) | not in the table | SDL_GameControllerDB, reviews |
+| Ayaneo Pocket Air, S, Micro, DMG, EVO | unchecked | Xbox (unchecked) | unchecked | not in the table | Ayaneo's site |
+| Logitech G Cloud | unchecked | Xbox | position | nothing needed | SDL_GameControllerDB |
+| Razer Kishi (V1, V2) | `Razer Kishi`, 27f8:0bbf | Xbox | position | nothing needed | SDL's controller list, RetroArch |
+| Razer Edge | unchecked | Xbox (unchecked) | unchecked | not in the table | none |
+| Backbone One | 358a:0103, 358a:0104 | Xbox (PlayStation edition: symbols) | position | nothing needed | SDL's controller list |
+| GameSir X2, X3 | unchecked | Xbox (unchecked) | position (unchecked; the X5 Lite does) | nothing needed | RetroArch autoconfig for the X5 Lite |
+| 8BitDo, D-input mode | `8BitDo Pro 2` 2dc8:6006, `8BitDo Lite 2` 2dc8:5111, others 2dc8 | Nintendo | letter; the SN30 Pro's 2dc8:6101 by position (AOSP key layout) | Pro 2 and Lite 2 swapped; the rest by SDL's list | RetroArch autoconfig, SDL's list, AOSP `Vendor_2dc8_Product_6101.kl` |
+| 8BitDo Ultimate | `8BitDo Ultimate wireless`, 2dc8:3012 | Xbox | position | nothing needed | RetroArch autoconfig |
+| 8BitDo, X-input or Switch mode | as an Xbox 360 or Switch Pro pad | Nintendo | position | X-input: Xbox pictures (it reports as an Xbox pad) | RetroArch autoconfig |
+| Xbox Wireless Controller (Bluetooth) | 045e:0b13, 02e0, 02fd | Xbox | position | nothing needed | AOSP key layouts |
+| DualShock 4, DualSense (Bluetooth) | `Wireless Controller` 054c:05c4/09cc, `DualSense Wireless Controller` 054c:0ce6 | PlayStation | position (Cross is A) | Xbox pictures | AOSP key layouts |
+| Switch Pro Controller (Bluetooth) | `Pro Controller`, 057e:2009 | Nintendo | position (Android 10 on); by letter on 9 and older, which SDL's list fixes | letters only | AOSP `Vendor_057e_Product_2009.kl`, SDL's list |
+
+"Unchecked" rows need a device log (`adb shell getevent -lp`, or the
+game's `gdl: pad: player 1's controller is ...` line) before they get a
+swap; until then a wrong one is fixed in Options > Controls > Buttons.
 
 ## On an Anbernic RG552
 
@@ -270,7 +370,14 @@ its Wi-Fi ran at about 130 KB/s; over USB, 16 MB/s.
   Nothing is copied and memory stays flat. `orphan` (each draw's bytes in a
   buffer of their own) also works, at about 32 us a GL submit against 23.
 - Defaults on Android (config.c): 1x, no MSAA, no anisotropy, vsync on,
-  the render thread on. Measured in A1 (lockstep pad, SurfaceFlinger's
+  the render thread on. Caps (docs/pc-settings.md, "Caps per device"):
+  Resolution up to the largest scale whose 480 x N lines are at most twice
+  the screen's height, and always at least 3x: 3x on a 720p handheld, 4x
+  at 1080p, 8x on a 4K TV over USB-C. The cap follows the screen as the
+  game runs (plugging into a TV, or out), and a scale saved on the TV is
+  only lowered for the run on the handheld's own screen, never written
+  back over (unless the GPU can't draw it at all). MSAA at most 4x, a
+  higher `gdl.ini` value lowered and written back at start. Measured in A1 (lockstep pad, SurfaceFlinger's
   present times):
 
 | Settings | Game frames | Pictures a second |
@@ -288,6 +395,9 @@ its Wi-Fi ran at about 130 KB/s; over USB, 16 MB/s.
   the kernel: about half its samples in simpleperf, but on a core of its
   own.
 - Buttons, sound and leaving with Home then coming back all work.
+- **Report a problem** goes by the pad: A or a tap on the page brings up
+  Android's keyboard, which types into the box, and the report is sent over
+  the game's own HTTP ([report.md](report.md)).
 
 ## The emulator
 
@@ -296,6 +406,48 @@ gives ES 3.1 in software (slower, closer to a real driver). Both draw the
 game with the fallback above. A test AVD: `avdmanager create avd -n gdl35
 -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_6`; other
 shapes with `adb shell wm size WxH` (and `wm size reset`).
+
+## CI
+
+ci.py's `android` step runs on the Mac (`STEP_HOSTS`), when a change
+touches shared code, `src/platform`, `src/game`, `android/` or the tools
+(`PATH_STEPS`). It builds the debug APK (`android.py build`), then
+`tools/scripts/android_ci.py` boots its own headless emulator: the
+`gdl35` AVD (made from the image above when missing) on console port 5584,
+`-no-window -no-audio -no-snapshot-save -gpu host`. Every adb call is
+pinned to it with `ANDROID_SERIAL`, so a handheld also on adb is never
+touched, and it is shut down at the end, pass or fail. About 3 minutes
+warm (the boot about 15 to 50 s, the APK about a minute when little
+changed). On it:
+
+- **Online features** (`netcheck.py --android`, docs/report.md "Tests"):
+  the installed APK with `GDL_NETCHECK` sends a report, makes and redeems
+  a one-off code, pushes, pulls, pairs and forgets a sync key, and checks
+  the release feed, through the Java HTTP backend, against the mocks on
+  the Mac, reached with `adb reverse` (the debug APK allows plain HTTP to
+  its loopback: `android/app/src/debug`).
+- **Leaving and coming back** (`android_lifecycle.py`, with the disc): the
+  game on the real clock, `GDL_STATEHASH`'s file read live as a frame
+  counter; three times each, Home then back through the launcher icon's
+  intent, and the screen off then on with the keyguard dismissed. After
+  each: gdl.log has one more "app in the background" and "app in the
+  foreground", the frames go on, and a screencap isn't black; at the end no
+  GL error and the game still running. On the APK from before #342 it
+  fails as that bug did: the frames go on with a black picture (0% lit).
+
+- **The game's rules** (`gamecheck.py --android --only fight`, docs/statehash.md
+  "Real rules"): the fighting run into A1 with damage on, about a minute
+  on the emulator; enemies must attack and hurt the player.
+- **Back to the start screen after netplay** (`android_netplay_restart.py`,
+  with the disc and `--host-exe`, which ci.py sets to `build/ci-mac/gdl`):
+  a headless host on the Mac, the game on the emulator joining it through
+  10.0.2.2 (the emulator's alias for the Mac; `GDL_ANDROID_EMU_HOST`
+  overrides it, the one private address the PII hooks allow) and leaving at `GDL_NET_LEAVE_AT`; then gdl.log says it starts
+  again and shows the start screen, in a new process that goes on running,
+  its picture isn't black, and logcat has no crash.
+
+`python3 tools/scripts/android_ci.py` runs the same by hand after
+`android.py build`; `--gpu swiftshader_indirect` for software GL.
 
 ## Rollback's write tracking
 

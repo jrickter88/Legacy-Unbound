@@ -31,6 +31,25 @@ body:
         - Android
     validations:
       required: true
+  - type: dropdown
+    id: devices
+    attributes:
+      label: Android devices
+      description: Only if someone played on Android. Pick every Android player's device.
+      multiple: true
+      options:
+        - AYN Odin (Odin 2 / 2 Mini / 2 Portal / 3)
+        - AYN Thor
+        - Retroid Pocket
+        - Anbernic
+        - Ayaneo
+        - Logitech G Cloud
+        - Another handheld
+        - Samsung Galaxy phone or tablet
+        - Google Pixel phone or tablet
+        - Another phone
+        - Another tablet
+        - Android TV or Google TV box
   - type: textarea
     id: players
     attributes:

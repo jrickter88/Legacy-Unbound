@@ -794,6 +794,34 @@ def stage(version, files, out):
     return sorted(files) + ["SHA256SUMS"]
 
 
+def print_replies(version):
+    """The public issues and pull requests this release closes, with a
+    draft reply for each (tools/release_issues.py; read-only). Never stops
+    the release: a failure is a warning."""
+    try:
+        import release_issues
+        out = os.path.join(ROOT, "build", "release-replies", version)
+        for ln in release_issues.summary(version, release_issues.previous_tag(version), out):
+            print(ln)
+    except Exception as e:  # the network, git: the drafts can be made later by hand
+        print("replies: not drafted (%s); run tools/release_issues.py --version %s" % (e, version))
+
+
+def rc_gate(out, statuses=None):
+    """None when the release commit (HEAD) has both machines' rc-check
+    statuses as successes for this staging's SHA256SUMS, else why not.
+    statuses stands in for GitHub's in the self-test."""
+    import ci_status
+    import rc_check
+    sums = rc_check.digest(out)
+    if statuses is None:
+        name, tok = ci_status.repo(ROOT), ci_status.token()
+        if not name or not tok:
+            return "no %s repo or token to read the statuses with" % ci_status.ACCOUNT
+        statuses = ci_status.newest(name, ci_status.head(ROOT), tok)
+    return rc_check.gate(statuses, sums)
+
+
 def publish(version, out, names, repo):
     gh = shutil.which("gh")
     if not gh:
@@ -870,9 +898,24 @@ def run_packaged(args, version, pc, nx, out, xbe, files, pub):
     if not args.publish:
         print("dry run: would create draft release v%s on %s with the %d files above "
               "(--publish to upload)" % (version, args.repo, len(names)))
+        print("next: tools/rc_check.py --staged %s --version %s --disc <disc> --post on the PC and on the "
+              "Mac (a copy of this folder), then the device checks in %s" % (
+                  out, version, os.path.join("docs", "release-checklist.md")))
+        if getattr(args, "replies", False):
+            print_replies(version)
         return 0
+    if getattr(args, "skip_rc_check", False):
+        print("release: WARNING: --skip-rc-check: publishing without the release-candidate gate "
+              "(tools/rc_check.py); for emergencies only", file=sys.stderr)
+    else:
+        why = rc_gate(out)
+        if why:
+            raise ReleaseError("the release-candidate gate: %s (docs/release.md, \"6. The release-candidate "
+                               "gate\"; --skip-rc-check only in an emergency)" % why)
     publish(version, out, names, args.repo)
     print("draft release v%s created on %s; publish it on GitHub when it has been tried" % (version, args.repo))
+    if getattr(args, "replies", False):
+        print_replies(version)
     return 0
 
 
@@ -1267,6 +1310,14 @@ def self_test():
                                             out=os.path.join(tmp, "out-pc")))
         assert run(pc_only) == 0
         assert sorted(os.listdir(pc_only.out)) == sorted([WIN_ZIP, "SHA256SUMS"]), os.listdir(pc_only.out)
+        # --publish's gate: both machines' rc-check for these very files.
+        sums = sha256(os.path.join(pc_only.out, "SHA256SUMS"))
+        ok = {c: {"state": "success", "description": "v1.2.0 PASS SHA256SUMS " + sums}
+              for c in ("rc-check", "rc-check-mac")}
+        assert rc_gate(pc_only.out, ok) is None
+        assert "rc-check-mac" in rc_gate(pc_only.out, {"rc-check": ok["rc-check"]})
+        stale = dict(ok, **{"rc-check-mac": {"state": "success", "description": "v1.2.0 PASS SHA256SUMS 00"}})
+        assert "other files" in rc_gate(pc_only.out, stale)
         print("release.py self-test: PASS")
         return 0
     except AssertionError as e:
@@ -1294,6 +1345,11 @@ def main():
     ap.add_argument("--repo", default=DEFAULT_REPO)
     ap.add_argument("--publish", action="store_true",
                     help="upload as a draft GitHub release (the default is a dry run)")
+    ap.add_argument("--no-replies", dest="replies", action="store_false",
+                    help="don't draft the replies to the public issues and pull requests this release closes")
+    ap.add_argument("--skip-rc-check", action="store_true",
+                    help="publish without the release-candidate gate's statuses (tools/rc_check.py); "
+                         "an emergency only, the owner's call")
     ap.add_argument("--symbols-dir", help="where the debug symbols go (default build/symbols/<version>)")
     ap.add_argument("--no-symbols", action="store_true", help="stage without keeping the debug symbols")
     ap.add_argument("--mac-dsym", action="append", default=[], metavar="BUNDLE",

@@ -83,6 +83,10 @@ HOME_RE = re.compile(r"(/Users|/home|[A-Za-z]:[\\/]+Users)[\\/]+([A-Za-z0-9._-]+
 HOME_OK = {"shared", "public", "default", "runner", "user", "username", "me", "you", "name", "<user>"}
 IP_RE = re.compile(r"(?<![0-9.])(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01])"
                    r"|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9.])")
+# The one private address allowed: the Android emulator's fixed alias for
+# the machine it runs on (its own networking, the same on every machine),
+# which android_netplay_restart.py joins a host through. Not a LAN address.
+IP_OK = {"10.0.2.2"}
 TSNET_RE = re.compile(r"[A-Za-z0-9.-]+\.ts\.n" r"et\b", re.I)
 MAC_RE = re.compile(r"(?<![0-9A-Fa-f:-])([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -166,7 +170,7 @@ def scan_line(where, line, trailer_ok=False, emails=True):
     for m in HOME_RE.finditer(line):
         if m.group(2).lower() not in HOME_OK:
             bad(where, "home path")
-    if IP_RE.search(line):
+    if any(m.group(0) not in IP_OK for m in IP_RE.finditer(line)):
         bad(where, "private IP")
     if TSNET_RE.search(line):
         bad(where, "private network host")

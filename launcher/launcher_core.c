@@ -362,8 +362,22 @@ void lc_hardware(LcHardware *hw, int probe_gpu, int typical)
     }
 #endif
     if (probe_gpu) {
-        SDL_Window *w = SDL_CreateWindow("", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        SDL_Window *w = SDL_CreateWindow("", 0, 0, 16, 16,
+                                         SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_ALLOW_HIGHDPI);
         SDL_GLContext ctx = w ? SDL_GL_CreateContext(w) : NULL;
+#ifdef __APPLE__
+        if (w) {
+            /* Real pixels: a Retina Mac's display mode is in points, as
+             * many as the window's own drawable has per point. */
+            int ww = 0, wh = 0, dw = 0, dh = 0;
+            SDL_GetWindowSize(w, &ww, &wh);
+            SDL_GL_GetDrawableSize(w, &dw, &dh);
+            if (ww > 0 && wh > 0 && dw > ww && dh > wh) {
+                hw->screen_w = (int)((long long)hw->screen_w * dw / ww);
+                hw->screen_h = (int)((long long)hw->screen_h * dh / wh);
+            }
+        }
+#endif
         if (ctx) {
             typedef const unsigned char *(GL_CALL * GetString)(unsigned);
             GetString get = (GetString)SDL_GL_GetProcAddress("glGetString");

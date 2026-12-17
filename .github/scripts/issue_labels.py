@@ -13,6 +13,8 @@ Labels are only added, never taken away.
 - Platform: Windows to "platform: pc", Mac to "platform: mac", Linux and
   Steam Deck to "platform: linux-deck", Switch to "platform: switch",
   Android to "platform: android".
+- The Android device (bug form) or devices (online form) to
+  "device: <family>", such as "device: ayn-odin".
 - The bug form's area to "area: <area>" (not "other"); the online form's
   "LAN or online" to "area: lan" or "area: online".
 - "type: crash-report" when the game filled in source = crash-prompt.
@@ -32,6 +34,21 @@ PLATFORMS = {
     "switch": "platform: switch",
     "android": "platform: android",
 }
+# The forms' Android device choices, matched by their start in lower case.
+DEVICES = (
+    ("ayn odin", "device: ayn-odin"),
+    ("ayn thor", "device: ayn-thor"),
+    ("retroid pocket", "device: retroid-pocket"),
+    ("anbernic", "device: anbernic"),
+    ("ayaneo", "device: ayaneo"),
+    ("logitech g cloud", "device: logitech-g-cloud"),
+    ("another handheld", "device: other-handheld"),
+    ("samsung galaxy", "device: samsung-galaxy"),
+    ("google pixel", "device: pixel"),
+    ("another phone", "device: other-phone"),
+    ("another tablet", "device: tablet"),
+    ("android tv", "device: android-tv"),
+)
 AREAS = {"graphics", "audio", "input", "saves", "launcher", "updater", "crash", "online", "lan"}
 CODE = re.compile(r"\bLU-[0-9A-Z]{5}-[0-9A-Z]{5}\b")
 # Files GitHub stores for an issue, and links to them.
@@ -75,6 +92,12 @@ def labels_for(body):
         p = part.strip().strip("-* ").lower()
         if p in PLATFORMS:
             add(PLATFORMS[p])
+    # One device, or a list from the online form (choices have no commas).
+    for part in re.split(r"[,\n]", find(answers, "android device")):
+        p = part.strip().strip("-* ").lower()
+        for start, label in DEVICES:
+            if p.startswith(start):
+                add(label)
     area = find(answers, "area").strip().lower()
     if area in AREAS:
         add("area: " + area)
@@ -201,6 +224,12 @@ weather
 x
 """
 
+BUG_DEVICE = BUG_BARE.replace("Windows", "Android").replace(
+    "### Area", "### Android device\n\nAYN Odin (Odin 2 / 2 Mini / 2 Portal / 3)\n\n### Area")
+
+ONLINE_DEVICES = ONLINE.replace("Windows, Switch", "Android, Switch").replace(
+    "### Every player's version", "### Android devices\n\nAYN Thor, Android TV or Google TV box, Nokia\n\n### Every player's version")
+
 IDEA = """### The idea
 
 Let me pick the character's colour.
@@ -218,6 +247,11 @@ def self_test():
     check("bug, no code", labels_for(BUG_BARE), ["platform: pc", "needs-logs"])
     check("bug, attached", labels_for(BUG_ATTACHED), ["platform: pc"])
     check("bug, android", labels_for(BUG_BARE.replace("Windows", "Android")), ["platform: android", "needs-logs"])
+    check("bug, device", labels_for(BUG_DEVICE), ["platform: android", "device: ayn-odin", "needs-logs"])
+    check("bug, no device", labels_for(BUG_DEVICE.replace("AYN Odin (Odin 2 / 2 Mini / 2 Portal / 3)", "_No response_")),
+          ["platform: android", "needs-logs"])
+    check("online, devices", labels_for(ONLINE_DEVICES),
+          ["platform: android", "platform: switch", "device: ayn-thor", "device: android-tv", "area: online"])
     check("online", labels_for(ONLINE), ["platform: pc", "platform: switch", "area: online"])
     check("lan", labels_for(ONLINE.replace("Online", "LAN")), ["platform: pc", "platform: switch", "area: lan"])
     check("idea", labels_for(IDEA), [])

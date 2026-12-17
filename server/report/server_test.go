@@ -100,6 +100,30 @@ func (r *rig) post(from, ch, nonce string, body []byte) (int, map[string]any) {
 
 func errMsg(out map[string]any) string { s, _ := out["error"].(string); return s }
 
+func TestInfo(t *testing.T) {
+	r := newRig(t, testLimits(), 0)
+	code, out := r.do("GET", "/v1/info", "192.0.2.1:5000", nil, nil)
+	if code != 200 || out["version"] != versionRE.String() || out["reports"] != true {
+		t.Fatalf("%d %v", code, out)
+	}
+	plats, _ := out["platforms"].([]any)
+	if len(plats) != len(Platforms) {
+		t.Fatalf("platforms %v", plats)
+	}
+	for _, p := range plats {
+		if !Platforms[p.(string)] {
+			t.Fatalf("platform %v isn't one", p)
+		}
+	}
+	r.s.SetEnabled(false)
+	if code, out := r.do("GET", "/v1/info", "192.0.2.1:5000", nil, nil); code != 200 || out["reports"] != false {
+		t.Fatalf("with reports off: %d %v", code, out)
+	}
+	if code, _ := r.do("POST", "/v1/info", "192.0.2.1:5000", nil, nil); code != 404 {
+		t.Fatalf("POST /v1/info: %d", code)
+	}
+}
+
 func TestReportStored(t *testing.T) {
 	r := newRig(t, testLimits(), 0)
 	b := build(okFiles(), nil)

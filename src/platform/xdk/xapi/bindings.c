@@ -14,6 +14,7 @@
  * for a press happens on one console only. */
 #include "gdl_buttons.h"
 #include "gdl_net.h"
+#include "gdl_pad_layout.h"
 #include "gdl_platform.h"
 #include "xapi_internal.h"
 #include "xdk/xapi.h"
@@ -357,8 +358,7 @@ void gdl_bind_xbox_phys(const GdlPadState *st, GdlPhys *ph)
 
 static int switch_names(void)
 {
-    const char *v = gdl_setting_or_default("GDL_GLYPHS");
-    return v && (v[0] == 's' || v[0] == 'S');
+    return gdl_glyphs_switch();
 }
 
 /* SDL's buttons, by position, as each controller calls them. */

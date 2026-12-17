@@ -1,6 +1,7 @@
 /* XAPI pad: XInput on SDL game controllers and the keyboard, or on a
  * deterministic pad script (docs/xapi.md). */
 #include "gdl_net.h"
+#include "gdl_pad_layout.h"
 #include "gdl_platform.h"
 #include "xapi_internal.h"
 #include "xdk/xapi.h"
@@ -51,6 +52,7 @@ static int live; /* real pads and the keyboard */
 static ScriptEvent *script;
 static int script_len;
 static int script_on;
+static int unplug_leaves; /* GDL_PAD_UNPLUG_LEAVES=1: netrun.py's reference */
 
 /* Pad scripts ---------------------------------------------------------- */
 
@@ -324,6 +326,7 @@ static void record_state(int port, const PadState *st)
 GdlPadBotFn gdl_pad_bot_hook;
 GdlPadBotFn gdl_pad_rollback_hook;
 GdlPadPresenceFn gdl_pad_presence_hook;
+unsigned gdl_pad_left;
 
 /* Live pads --------------------------------------------------------------- */
 
@@ -375,78 +378,27 @@ static int port_of_joystick(SDL_JoystickID id)
 }
 
 #ifdef __ANDROID__
-/* Built-in pads whose Android key layout follows the printed letters, not
- * the positions: the face buttons go by position on every platform (the
- * bottom one is the Xbox's A), so their A and B are swapped in SDL's own
- * mapping for the device, for the game, the menus and the button pictures
- * alike. Standard pads (Xbox, PlayStation, 8BitDo in X-input mode) report
- * by position already and aren't listed.
- *
- * - Anbernic RG552 (Android 9): Nintendo-style labels, A on the right and
- *   B at the bottom. Its retrogame_joypad.kl gives the right button
- *   BUTTON_A and the bottom one BUTTON_B (pressed by label, they came in as
- *   A and B), while the top (X) and left (Y) already land as the Xbox's Y
- *   and X. */
-static const struct {
-    Uint16 vendor, product;
-    const char *name;
-} label_ab_pads[] = {
-    {0x484b, 0x1101, "retrogame_joypad"},
-};
-
-/* SDL's mapping for gc with its a: and b: entries swapped. */
-static void swap_ab_mapping(SDL_GameController *gc)
-{
-    char *m = SDL_GameControllerMapping(gc), out[1024], *a = NULL, *b = NULL;
-    char *tok, *save = NULL;
-    size_t n = 0;
-
-    if (!m)
-        return;
-    /* "guid,name,a:b0,b:b1,...": every field copied, a's and b's values
-     * exchanged. */
-    {
-        char *copy = SDL_strdup(m);
-        for (tok = SDL_strtokr(copy, ",", &save); tok; tok = SDL_strtokr(NULL, ",", &save)) {
-            if (!strncmp(tok, "a:", 2))
-                a = tok + 2;
-            else if (!strncmp(tok, "b:", 2))
-                b = tok + 2;
-        }
-        if (a && b) {
-            char *copy2 = SDL_strdup(m);
-            save = NULL;
-            out[0] = 0;
-            for (tok = SDL_strtokr(copy2, ",", &save); tok && n < sizeof out; tok = SDL_strtokr(NULL, ",", &save)) {
-                const char *v = tok;
-                char field[128];
-                if (!strncmp(tok, "a:", 2))
-                    snprintf(field, sizeof field, "a:%s", b), v = field;
-                else if (!strncmp(tok, "b:", 2))
-                    snprintf(field, sizeof field, "b:%s", a), v = field;
-                n += (size_t)snprintf(out + n, sizeof out - n, "%s%s", n ? "," : "", v);
-            }
-            SDL_free(copy2);
-            if (n < sizeof out && SDL_GameControllerAddMapping(out) >= 0)
-                printf("gdl: pad: %s: A and B swapped to go by position\n", SDL_GameControllerName(gc));
-        }
-        SDL_free(copy);
-    }
-    SDL_free(m);
-}
-
+/* Face buttons go by position on every platform (the bottom one is the
+ * Xbox's A). Pads whose Android key layout follows the printed letters
+ * instead (gdl_pad_layout.h: the RG552, the first Odin, Retroid's) have A
+ * and B, and where needed X and Y, swapped in SDL's own mapping for the
+ * device, for the game, the menus and the button pictures alike. Only a
+ * pair still at SDL's Android default is swapped, so a pad SDL's list
+ * already maps by position, or one opened again, isn't swapped back. */
 static void by_position(SDL_GameController *gc)
 {
-    const char *name = SDL_GameControllerName(gc);
-    size_t i;
+    SDL_Joystick *joy = SDL_GameControllerGetJoystick(gc);
+    const char *name = SDL_JoystickName(joy);
+    int flags = gdl_pad_layout(SDL_GameControllerGetVendor(gc), SDL_GameControllerGetProduct(gc), name);
+    char *m, out[1024];
 
-    for (i = 0; i < sizeof(label_ab_pads) / sizeof(label_ab_pads[0]); i++)
-        if (SDL_GameControllerGetVendor(gc) == label_ab_pads[i].vendor &&
-            SDL_GameControllerGetProduct(gc) == label_ab_pads[i].product && name &&
-            !strcmp(name, label_ab_pads[i].name)) {
-            swap_ab_mapping(gc);
-            return;
-        }
+    if (!(flags & (GDL_PAD_SWAP_AB | GDL_PAD_SWAP_XY)))
+        return;
+    m = SDL_GameControllerMapping(gc);
+    if (m && gdl_pad_swap_mapping(m, flags, out, sizeof out) > 0 && SDL_GameControllerAddMapping(out) >= 0)
+        printf("gdl: pad: %s: %s swapped to go by position\n", name,
+               (flags & GDL_PAD_SWAP_XY) && strstr(m, ",x:b2") ? "A/B and X/Y" : "A and B");
+    SDL_free(m);
 }
 #endif
 
@@ -593,6 +545,7 @@ static void pad_init(void)
     if (inited)
         return;
     inited = 1;
+    unplug_leaves = getenv("GDL_PAD_UNPLUG_LEAVES") && atoi(getenv("GDL_PAD_UNPLUG_LEAVES")) > 0;
     if (path && *path) {
         if (!gdl_config.fixed_clock)
             fprintf(stderr, "gdl: GDL_PAD_SCRIPT is read by frame; use the fixed clock "
@@ -713,8 +666,11 @@ static void refresh_connections(void)
                 now = gdl_pad_presence_hook(i, gdl_clock_frame(), now);
             if (now && !ports[i].connected)
                 connect_port(i);
-            else if (!now)
+            else if (!now) {
+                if (ports[i].connected)
+                    gdl_pad_left |= 1u << i; /* a player left the session */
                 ports[i].connected = 0;
+            }
         }
         return;
     }
@@ -735,12 +691,17 @@ static void refresh_connections(void)
         return;
     for (int i = 0; i < PORTS; i++) {
         PadState st;
+        int was = ports[i].connected;
         script_state(gdl_clock_frame(), i, &ports[i].connected, &ports[i].gen, &st);
         /* GDL_ROLLBACK_SIM: a remote port's presence is predicted too. The
          * script's connection count stays, so a port predicted present
          * keeps its handle and one predicted absent opens again after. */
         if (gdl_pad_presence_hook)
             ports[i].connected = gdl_pad_presence_hook(i, gdl_clock_frame(), ports[i].connected);
+        /* netrun.py's one-console reference: its UNPLUG stands for a player
+         * leaving the session, so it leaves as one does there. */
+        if (was && !ports[i].connected && unplug_leaves)
+            gdl_pad_left |= 1u << i;
     }
 }
 

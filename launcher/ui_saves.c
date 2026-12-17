@@ -106,7 +106,7 @@ static void export_saves(UiSaves *s)
         return;
     }
     done(s, 1, "Your saves were exported",
-         s->phone ? "Copy this file from the app's folder to your other device, then choose Import saves there."
+         s->phone ? "The file stays in the app's private folder. To move your saves, use Upload saves or Sync."
                   : "Copy this file to your other device, then choose Import saves there.",
          path);
 }
@@ -708,7 +708,8 @@ static void page_menu(UiCanvas *c, UiSaves *s, float w, float h)
         ui_round_rect(c, X0, y, bw, 44, 10, on ? SEL : CARD);
         ui_round_frame(c, X0, y, bw, 44, 10, on ? 2.5f : 1, on ? ACCENT : LINE);
         ui_text(c, UI_BOLD, 15, X0 + 16, y + 19, on ? TITLE : TEXT, label);
-        ui_text(c, UI_REGULAR, 12, X0 + 16, y + 35, MUTED, help[i]);
+        ui_text(c, UI_REGULAR, 12, X0 + 16, y + 35, MUTED,
+                i == UI_SAVES_EXPORT && s->phone ? "Writes all eight save slots to one .lus file, kept on this device." : help[i]);
         hit(s, ROW_HIT + i, X0, y, bw, 44);
         y += 50;
     }
@@ -716,7 +717,7 @@ static void page_menu(UiCanvas *c, UiSaves *s, float w, float h)
     ui_text(c, UI_REGULAR, 12, X0, y + 14, MUTED, ui_fit_mid(c, UI_REGULAR, 12, bw, line, fit, sizeof fit));
     if (s->phone)
         ui_text(c, UI_REGULAR, 12, X0, y + 32, MUTED,
-                "On Android the files stay in the app's folder: copy them with a file manager or a USB cable.");
+                "On Android exported files stay in the app's private folder. To move saves, use Upload saves or Sync.");
     {
         float x = pad_button(c, s, X0, h - 26, UI_SAVES_B_OK, "Select");
         pad_button(c, s, x, h - 26, UI_SAVES_B_BACK, "Back");
@@ -737,8 +738,11 @@ static void page_pick(UiCanvas *c, UiSaves *s, float w, float h)
                     "Each import keeps the saves it replaces here, so there is one after the first.");
         } else {
             ui_text(c, UI_REGULAR, 15, X0, y + 16, TEXT2, "No .lus files found.");
-            snprintf(line, sizeof line, "Put the file from your other device in %s%s%s.", s->user,
-                     *dl ? " or " : "", *dl ? dl : "");
+            if (s->phone) /* the app's private folder: nothing else can put a file there */
+                snprintf(line, sizeof line, "To bring saves from another device, use Download saves or Sync.");
+            else
+                snprintf(line, sizeof line, "Put the file from your other device in %s%s%s.", s->user,
+                         *dl ? " or " : "", *dl ? dl : "");
             ui_text(c, UI_REGULAR, 13, X0, y + 42, MUTED, ui_fit_mid(c, UI_REGULAR, 13, bw, line, fit, sizeof fit));
         }
     }

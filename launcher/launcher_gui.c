@@ -159,8 +159,10 @@ static const Choice c_aspect[] = {{"Auto (fill the screen)", "auto"},  {"4:3 (th
                                   {"16:10 widescreen", "16:10"},  {"21:9 ultrawide", "21:9"},
                                   {"Stretch to fill", "stretch"}};
 static const Choice c_vsync[] = {{"Off", "0"}, {"On", "1"}};
-static const Choice c_scale[] = {{"Fit the window", "0"}, {"1x (640 x 480)", "1"}, {"2x (1280 x 960)", "2"},
-                                 {"3x (1920 x 1440)", "3"}, {"4x (2560 x 1920)", "4"}, {"6x", "6"}, {"8x", "8"}};
+static const Choice c_frames[] = {{"60 fps", "1"}, {"30 fps", "0"}};
+/* Labelled with their real pixels for this screen (graphics_caps). */
+static Choice c_scale[] = {{"Fit the screen", "0"}, {"1x", "1"}, {"2x", "2"}, {"3x", "3"},
+                           {"4x", "4"},             {"6x", "6"}, {"8x", "8"}};
 static const Choice c_filter[] = {{"Smooth", "linear"}, {"Sharp pixels", "nearest"}};
 static const Choice c_aniso[] = {{"Off", "1"}, {"2x", "2"}, {"4x", "4"}, {"8x", "8"}, {"16x", "16"}};
 static const Choice c_msaa[] = {{"Off", "0"}, {"2x MSAA", "2"}, {"4x MSAA", "4"}, {"8x MSAA", "8"}};
@@ -175,6 +177,7 @@ enum {
     ROW_ASPECT,
     ROW_VSYNC,
     ROW_VOLUME,
+    ROW_FRAMES,
     ROW_SCALE,
     ROW_FILTER,
     ROW_ANISO,
@@ -182,12 +185,13 @@ enum {
     NROWS
 };
 #define ROWS_PER_COLUMN 5
-static const Row rows[NROWS] = {
+static Row rows[NROWS] = {
     {"Display", "GDL_FULLSCREEN", c_display, N(c_display)},
     {"Window size", "GDL_WIDTH", c_size, N(c_size)},
     {"Picture shape", "GDL_ASPECT", c_aspect, N(c_aspect)},
     {"Vsync", "GDL_VSYNC", c_vsync, N(c_vsync)},
     {"Volume", "GDL_VOLUME", c_volume, N(c_volume)},
+    {"Frame rate", "GDL_INTERPOLATE", c_frames, N(c_frames)},
     {"Resolution", "GDL_SCALE", c_scale, N(c_scale)},
     {"Filter", "GDL_FILTER", c_filter, N(c_filter)},
     {"Textures", "GDL_ANISOTROPY", c_aniso, N(c_aniso)},
@@ -395,6 +399,61 @@ static void row_set(int r, int i)
     }
 }
 
+/* The Resolution and Anti-aliasing choices this screen is offered
+ * (docs/pc-settings.md), the same caps the game applies: Resolution up to
+ * twice the screen's height, each labelled with its real pixels, as wide
+ * as the picture shape draws them. The game opens on the first display,
+ * whose size st.hw has. */
+static void graphics_caps(void)
+{
+    static char labels[N(c_scale)][48];
+    int i, cap = gdl_scale_device_cap(st.hw.screen_h, 0), vw = 640;
+    const char *a = saved("GDL_ASPECT");
+    float wa = 0.0f, ha = 0.0f;
+
+    if (SDL_strcasecmp(a, "auto") == 0 || !*a) {
+        if (st.hw.screen_w > 0 && st.hw.screen_h > 0)
+            vw = gdl_view_width((float)st.hw.screen_w / (float)st.hw.screen_h);
+    } else if (sscanf(a, "%f:%f", &wa, &ha) == 2 && wa > 0.0f && ha > 0.0f) {
+        vw = gdl_view_width(wa / ha);
+    }
+    rows[ROW_SCALE].n = 0;
+    for (i = 0; i < N(c_scale); i++) {
+        int n = atoi(c_scale[i].value);
+        if (n > cap)
+            break;
+        if (n == 0) {
+            int s = gdl_scale_auto(st.hw.screen_h);
+            if (st.hw.screen_h > 0)
+                snprintf(labels[i], sizeof labels[i], "Fit the screen (%dx%d)", vw * s, 480 * s);
+            else
+                snprintf(labels[i], sizeof labels[i], "Fit the screen");
+        } else {
+            snprintf(labels[i], sizeof labels[i], "%dx%d", vw * n, 480 * n);
+        }
+        c_scale[i].label = labels[i];
+        rows[ROW_SCALE].n = i + 1;
+    }
+    rows[ROW_MSAA].n = 0;
+    for (i = 0; i < N(c_msaa); i++)
+        if (atoi(c_msaa[i].value) <= gdl_msaa_cap())
+            rows[ROW_MSAA].n = i + 1;
+}
+
+/* A gdl.ini value above its cap, lowered as the game would lower it. */
+static void graphics_caps_apply(void)
+{
+    int r, rs[] = {ROW_SCALE, ROW_MSAA};
+
+    graphics_caps();
+    for (r = 0; r < 2; r++) {
+        const Row *w = &rows[rs[r]];
+        const char *v = saved(w->env);
+        if (*v && w->n > 0 && atoi(v) > atoi(w->choices[w->n - 1].value))
+            save(w->env, w->choices[w->n - 1].value);
+    }
+}
+
 /* The choice that suits this PC, or -1. */
 static int row_recommended(int r)
 {
@@ -403,14 +462,15 @@ static int row_recommended(int r)
     case ROW_SIZE: return 0;   /* the largest 640x480 multiple that fits */
     case ROW_ASPECT: return 0; /* auto: as wide as the window or screen */
     case ROW_VSYNC: return lc_vsync_fps(st.hw.hz) > 0.0 ? 1 : 0;
+    case ROW_FRAMES: return 0; /* 60 fps: a frame drawn between each two of the game's */
 #ifdef __APPLE__
-    case ROW_SCALE: return 3; /* 3x: a Mac's GL has no time for 4x (docs/macos.md) */
+    case ROW_SCALE: return rows[r].n > 3 ? 3 : rows[r].n - 1; /* 3x: a Mac's GL has no time for 4x (docs/macos.md) */
 #else
     case ROW_SCALE: return 0;
 #endif
     case ROW_FILTER: return 0;
     case ROW_ANISO: return 4;  /* 16x */
-    case ROW_MSAA: return 2;   /* 4x */
+    case ROW_MSAA: return rows[r].n > 2 ? 2 : rows[r].n - 1; /* 4x */
     case ROW_VOLUME: return 0;
     }
     return -1;
@@ -1098,6 +1158,7 @@ static void page_graphics(UiCanvas *c)
     int r, nnotes = 0;
     float ny, w;
 
+    graphics_caps();
     page_header(c, "Picture and sound", "Saved as you change them");
     for (r = 0; r < NROWS; r++) {
         int col = r / ROWS_PER_COLUMN, row = r % ROWS_PER_COLUMN;
@@ -1437,6 +1498,8 @@ static void hd_click(int id)
                          hd_style_y, 140, 32);
         break;
     case ID_HD_USE:
+        if (st.hd_count[0] == 0)
+            break;
         hd_open_dropdown(c_hd_use, N(c_hd_use), SDL_strcasecmp(saved("GDL_HD_TEXTURES"), "off") == 0 ? 1 : 0,
                          hd_pick_use, hd_use_x, hd_use_y, 120, 32);
         break;
@@ -1582,10 +1645,12 @@ static void hd_card(UiCanvas *c, int nx, float x, float y, float w, float h)
                      "The game picks the pack up at its next start.");
     if (!nx) {
         int off = SDL_strcasecmp(saved("GDL_HD_TEXTURES"), "off") == 0;
+        int none = st.hd_count[0] == 0; /* nothing to turn on until a pack is built */
         hd_use_x = x + 120;
         hd_use_y = y + 148;
-        ui_text(c, UI_REGULAR, 13, x + 18, y + 169, TEXT2, "In the game");
-        field(c, ID_HD_USE, hd_use_x, hd_use_y, 120, 32, off ? "Off" : "On", 0, st.drop_ch == c_hd_use);
+        ui_text(c, UI_REGULAR, 13, x + 18, y + 169, none ? DIM : TEXT2, "In the game");
+        field(c, ID_HD_USE, hd_use_x, hd_use_y, 120, 32, none ? "No pack" : off ? "Off" : "On", none,
+              st.drop_ch == c_hd_use);
     }
     if (!busy && !fetching) {
         /* A style picked since the pack was made: it applies once built again. The
@@ -2719,6 +2784,10 @@ static void state_init(int typical)
     st.hover = st.pressed = ID_NONE;
     st.typical = typical;
     lc_hardware(&st.hw, !typical, typical);
+    if (typical)
+        graphics_caps();
+    else
+        graphics_caps_apply();
 }
 
 int launcher_gui_run(void)
@@ -3038,7 +3107,7 @@ int launcher_gui_screenshot(const char *state, const char *png, float scale, dou
             st.modal_scroll = (float)atof(sc);
     }
     else if (!strcmp(state, "graphics-open"))
-        click(ID_DROP + ROW_VSYNC);
+        click(ID_DROP + ROW_SCALE);
     else if (!strcmp(state, "controls-capture"))
         click(ID_BIND + 2);
     else if (!strcmp(state, "controls-pad-open"))

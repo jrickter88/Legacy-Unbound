@@ -49,9 +49,11 @@ list of saves and its file caches see the change at once
 (`gdl_xapi_saves_generation`). The launcher, with no game running, writes
 the same files the same way with the C library.
 
-**Android:** the files stay in the app's own folder (export writes there,
-import reads there); copy them with a file manager or a USB cable. The
-system's save and open dialogs aren't used yet.
+**Android:** the files stay in the app's internal folder (export writes
+there, import reads there), which file managers and a USB cable can't
+reach, and the system's save and open dialogs aren't used yet. So move saves
+to or from an Android device with Upload and Download saves or Sync; Export
+and Restore a backup still work on the device itself.
 
 ## The .lus format
 

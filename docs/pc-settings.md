@@ -74,22 +74,33 @@ on 64-bit Windows, docs/pc64.md) has a Graphics page in its own Options
 menus: the title screen's Options, the Tower's Settings and the one in a
 level each get a Graphics entry after their last. It looks like the Audio
 page: one line per setting with its value, left and right (or A) to
-change the highlighted one, B to go back. Going back saves what changed to
-`gdl.ini`. The Win32 boot path (`gdlboot.exe`) runs the original x86 menus
+change the highlighted one, B to go back. Each change is saved to `gdl.ini`
+as it is made, so a game closed on the page (Android's Recents) keeps it.
+The game's own options (music and effects volume, stereo, screen position,
+difficulty, compass, multiplayer) are saved as they change too, to its
+`GameOptions.opt` (src/game/prefs_save.c): the original wrote that file
+only when a character's save was made. In a LAN or online game they are
+the session's and stay unsaved. The Win32 boot path (`gdlboot.exe`) runs the original x86 menus
 and has no such page; the launcher's Graphics page covers it.
 
 | Line | Setting | Choices | Takes effect |
 | --- | --- | --- | --- |
 | Frame Rate | `interpolate` | 60 fps, 30 fps | after a restart |
-| Resolution | `scale` | Auto, 1x, 2x, 3x, 4x, 6x, 8x (Switch: up to 3x) | at once |
+| Resolution | `scale` | Auto, 1x, 2x, 3x, 4x, 6x, 8x, shown as real pixels (`1920x1440`; Auto as its lines, `Auto (1440p)`), up to this screen's cap (below) | at once |
 | Widescreen | `aspect` | On (`auto`: more view at the sides, nothing distorted), Off (`4:3`) | at once |
-| Fullscreen | `fullscreen` | On, Off (PC only) | at once |
-| Vsync | `vsync` | On, Off (PC only) | at once |
-| Anti Aliasing | `msaa` | Off, 2x, 4x, 8x | after a restart |
-| Anisotropic Filter | `anisotropy` | Off, 2x, 4x, 8x, 16x | after a restart |
+| Fullscreen | `fullscreen` | On, Off (not on the Switch or Android) | at once |
+| Vsync | `vsync` | On, Off (not on the Switch) | at once |
+| Anti Aliasing | `msaa` | Off, 2x, 4x, 8x, up to this device's cap (below) | at once (the back buffer is made again) |
+| Anisotropy | `anisotropy` | Off, 2x, 4x, 8x, 16x | at once (each texture as it is next drawn) |
 | Screen Filter | `filter` | Smooth (`linear`), Sharp (`nearest`) | at once |
-| HD Textures | `hd_textures` | On (`auto`), Off: the launcher's pack ([hd-textures.md](hd-textures.md)) | after a restart |
+| HD Textures | `hd_textures` | On (`auto`), Off: the launcher's pack ([hd-textures.md](hd-textures.md)); `No pack`, which doesn't step, when there is none to use (on Android, `Import pack`, which opens the file picker) | after a restart |
 
+- Resolution shows the back buffer's real size rather than its scale: the
+  width it is drawn at (640, wider with Widescreen on: 852 at 16:9) and
+  480 lines, times the scale. Auto shows the size it draws now. The
+  launcher's Resolution list does the same for the screen it opens on
+  (`Fit the screen (2556x1440)`, `1704x960`), as wide as its Picture shape.
+  `gdl.ini` keeps the scale number.
 - While a restart-only line is highlighted, a line under the list says it
   applies when the game restarts. A restart-only change made this run
   still shows when the page opens again.
@@ -131,7 +142,7 @@ instead, so tests can check the fullscreen image without showing anything.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `GDL_SCALE` | 0 in a window (fit), 1 headless, 3 on a Mac, 1 on Android | the game draws at N x 640x480 (up to 8, or what the GPU allows) |
+| `GDL_SCALE` | 0 in a window (fit), 1 headless, 3 on a Mac, 1 on Android | the game draws at N x 640x480 (up to the device's cap, below) |
 | `GDL_FILTER` | linear | `nearest` (or `sharp`): present without smoothing |
 
 The game still thinks it draws 640x480: the D3D back buffer is a
@@ -146,17 +157,65 @@ takes effect from the next frame.
 Headless runs default to 1, so `GDL_SHOT` frames and replay checks are
 unchanged. `GDL_SHOT` saves the back buffer at the internal resolution.
 
+### Caps per device
+
+Drawing more than twice the screen's lines only throws pixels away, so
+each device is offered the choices that fit it (`gdl_config_apply_caps`
+in src/platform/sdl/config.c):
+
+| Device | Highest Resolution | Highest MSAA |
+| --- | --- | --- |
+| PC, Mac or Linux, 1080p screen | 4x (2560x1920 at 4:3) | 8x |
+| 1440p screen | 6x | 8x |
+| 2160p (4K) screen | 8x | 8x |
+| Steam Deck (800 lines) | 3x | 8x |
+| Switch, handheld (720) or docked (1080) | 3x | 2x |
+| Android handheld or phone | 3x at 720 lines, 4x at 1080, more on a taller screen | 4x |
+| Android on a 4K TV (USB-C or HDMI out) | 8x | 4x |
+
+- Resolution: the largest of 1, 2, 3, 4, 6 and 8 whose 480 x N lines are
+  at most twice the screen's height in real pixels (a Retina Mac's, not its
+  points; the window's own drawable height when that is larger), never
+  below what Auto picks there, and never above what the GPU can make a
+  framebuffer for at 4:3 (`GL_MAX_TEXTURE_SIZE` and
+  `GL_MAX_RENDERBUFFER_SIZE`; a wider picture is checked again as it is
+  drawn). The Switch stops at 3x. Android always offers at least 3x
+  (`gdl_scale_platform_floor`), so a 720p handheld keeps the
+  choices it had, and goes as high as the screen it shows on.
+- MSAA: 2x on the Switch, 4x on Android, 8x elsewhere, and never more than
+  the GPU's `GL_MAX_SAMPLES`. Anisotropy has no cap (16x everywhere).
+- Options > Graphics and the launcher don't offer choices above the caps;
+  stepping skips them. The game takes the cap again whenever the window
+  changes size or screen (an Android handheld plugged into a TV, a window
+  moved to another monitor; `gdl_config_screen_changed`, with a log line)
+  and as the page opens: the scale goes back up to what the file or the
+  page asked for, at most the new cap. The launcher uses the first
+  display, where the game opens.
+- A `gdl.ini` value above a cap (from a bigger screen, or an older build)
+  is lowered as the game starts, with a log line (`gdl: graphics: scale 8
+  is more than this screen needs; using 4`), and written back, so the
+  launcher and the page show what runs. On Android a scale over only the
+  screen's cap is lowered for that run and stays in the file, since the
+  same device may be on a TV next time (`gdl_config_scale_run_only`); one
+  over what its GPU can draw is written back there too. One from the
+  environment (`GDL_SCALE`, `GDL_MSAA`) is lowered for that run only.
+  Headless runs keep what they ask for.
+
 ## Texture filtering and anti-aliasing
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GDL_ANISOTROPY` | 16 in a window and on the Switch, 1 headless and on Android | anisotropic filtering: 1 (off), 2, 4, 8 or 16 |
-| `GDL_MSAA` | 4 in a window, 0 headless, on the Switch and on Android | multisample anti-aliasing: 0 (off), 2, 4, 8 or 16 samples |
+| `GDL_MSAA` | 4 in a window, 0 headless, on the Switch and on Android | multisample anti-aliasing: 0 (off), 2, 4 or 8 samples (2 on the Switch, 4 on Android; "Caps per device") |
 
 Both are extras the Xbox never had; the defaults are what most PC GPUs
 run at no visible cost. Both are clamped to what the GPU offers, and the
 log says what was used (`gdl: anisotropic filtering 16x`, `gdl: MSAA
-4x`); they apply when the game starts.
+4x`). Both apply when the game starts, and Options > Graphics changes
+them as it runs: a new MSAA makes the back buffer (and the in-between
+frame's) again at the next present, on the render thread where there is
+one; a new anisotropy reaches each texture as it is next bound, turned
+down as well as up.
 
 - **Anisotropy** keeps floors and walls seen at a slant sharp instead of
   blurring them. It applies to every texture the game samples smoothly;
@@ -225,10 +284,15 @@ an empty value unbinds the control. The environment names are
 | `right_up`, `right_down`, `right_left`, `right_right` | I, K, J, L | (the right stick) |
 
 `[controller] glyphs` (`GDL_GLYPHS`) picks the controller the game
-shows: `xbox` (the default on the PC) or `switch` (the Switch build's
+shows: `xbox` (the default on the PC), `switch` (the Switch build's
 default): the Switch button in each face button's place in the prompts
 (B, A, Y, X), a Pro Controller on Options > Controls > Control Style, and
-PLUS for START in the text (docs/switch.md).
+PLUS for START in the text (docs/switch.md), or `auto` (Android's
+default): `switch` when the controller in hand at start has
+Nintendo-style letters (a Switch Pro Controller, an 8BitDo pad, the
+handhelds in docs/android.md "Controllers"), else `xbox`; on the Switch,
+`switch`. The game's Options > Controls > Buttons page changes it (its
+Pictures line, below).
 
 - Key names are SDL's (`SDL_GetScancodeFromName`): letters and digits,
   `Return`, `Space`, `Tab`, `Left Shift`, `Right Ctrl`, `Keypad 8`, `F1`,
@@ -264,7 +328,12 @@ to four players each have theirs.
   so the bottom button is B), then the pad button that gives it now and,
   for player 1 on a PC, the keys. Player 1's list also has the eight stick
   directions, which only the keyboard binds. The list scrolls a line at a
-  time past either end; Reset is last.
+  time past either end; Pictures and Reset are last.
+- Pictures: the `[controller] glyphs` choice, for every player. A steps
+  it Auto, Xbox, Switch; it is saved to gdl.ini at once, and the button
+  pictures and the names on this page change at once (PLUS for START in
+  the game's text follows as the game next loads its text). It works in a
+  LAN game too: it only changes what this console shows.
 - A on a line, then let go: the next button pressed (or key, for player 1
   on a PC) takes that control. The control that had that button gets the
   line's old one, so no control is ever left without a button. Nothing
@@ -272,7 +341,7 @@ to four players each have theirs.
   player's pad reads as nothing pressed, so the menu never sees the press.
 - Reset puts the player back on the shared `[controller]` buttons (and
   player 1 on the default keys).
-- Back saves to gdl.ini: `[controller] player1` ... `player4` hold a
+- Each button set, and Reset, is saved to gdl.ini at once: `[controller] player1` ... `player4` hold a
   player's own buttons as `control=buttons` pairs (`a=b; b=a; x=x; ...`),
   and empty means the shared `a` ... `dpad_right` above, which the
   launcher's Controls page sets for every pad. Keys go to `[keyboard]`.
@@ -436,7 +505,9 @@ Version 3 made `auto` the default `[net] delay`, so an older file's
 out as the old default) becomes 1. A PC file's 0 was always a choice and
 stays. Version 6 made 1 the Mac's default `vsync`: on a Mac an older
 file's `vsync = 0` becomes 1. Version 7 made 3 the Mac's default `scale`:
-on a Mac an older file's `scale = 0` becomes 3 (docs/macos.md). Each change happens once, as the file is rewritten at the new
+on a Mac an older file's `scale = 0` becomes 3 (docs/macos.md). Version 8
+made `auto` Android's default `[controller] glyphs`: on Android an older
+file's `glyphs = xbox` becomes `auto`. Each change happens once, as the file is rewritten at the new
 version; after that the file keeps what it says.
 
 `stretch` keeps 4:3 rendering and fills the window instead of pillarboxing.

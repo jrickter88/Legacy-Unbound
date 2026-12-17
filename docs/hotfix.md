@@ -66,6 +66,12 @@ is refused: land it on main first and pick it from there. Then it prints:
   approval, but publishing the draft release (`release.py --publish`, then
   publishing it by hand on GitHub) and any tag stay the owner's steps.
 
+A hotfix goes through the same release-candidate gate as any release
+(docs/release.md, "6. The release-candidate gate") and the whole of
+[release-checklist.md](release-checklist.md): the docs review, the release
+notes' format, the clean or `gdl_gen`-first Ninja builds and the device
+checks.
+
 ## Test
 
 `hotfix_selftest` (ctest, `hotfix.py --self-test`) runs on a throwaway

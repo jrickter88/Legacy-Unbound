@@ -22,6 +22,7 @@
 #include "gdl_gl.h"
 #include "gdl_invite.h"
 #include "gdl_net.h"
+#include "gdl_pad_layout.h"
 #include "gdl_platform.h"
 #include "gdl_report.h"
 #include "gdl_rt.h"
@@ -66,8 +67,6 @@ static struct {
 
 static int screen_open(void)
 {
-    const char *glyphs = gdl_setting_or_default("GDL_GLYPHS");
-
     gdl_rt_release(); /* this screen draws itself */
     g.win = SDL_GL_GetCurrentWindow();
     if (!g.win || !gdl_gl_ready() || ui_font_init() != 0)
@@ -82,7 +81,7 @@ static int screen_open(void)
     }
     ui_canvas_init(&g.c, g.px, W, H, 1.0f);
     memset(&g.s, 0, sizeof g.s);
-    g.s.switch_buttons = glyphs && SDL_strcasecmp(glyphs, "switch") == 0;
+    g.s.switch_buttons = gdl_glyphs_switch();
     g.s.address = gdl_setting("GDL_NET_ADDRESS");
     g.start = SDL_GetTicks64();
     GLF(GenTextures)(1, &g.tex);
@@ -1240,12 +1239,37 @@ static UiReport report_state;
  * B too. Every key is the box's while it shows, so typing never presses
  * the menu's buttons. */
 static volatile unsigned report_keys;
+/* The on-screen keyboard (screen_kb): a tap asks for it, its Enter puts
+ * it away. */
+static volatile int report_tap, report_kb_done;
 
 static int report_event(const void *e)
 {
     const SDL_Event *ev = (const SDL_Event *)e;
     UiReport *s = g.report;
 
+    if (s && s->step == UI_REP_TYPE && s->screen_kb) {
+        /* Only the keyboard's own keys while it is up: the pad's buttons
+         * still go to the page. */
+        if (ev->type == SDL_TEXTINPUT && SDL_IsTextInputActive()) {
+            ui_report_type(s, ev->text.text);
+            return 1;
+        }
+        if (ev->type == SDL_KEYDOWN && SDL_IsTextInputActive()) {
+            SDL_Keycode k = ev->key.keysym.sym;
+            if (k == SDLK_BACKSPACE) {
+                ui_report_backspace(s);
+                return 1;
+            }
+            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                report_kb_done = 1;
+                return 1;
+            }
+        }
+        if (ev->type == SDL_FINGERDOWN)
+            report_tap = 1;
+        return 0;
+    }
     if (!s || s->step != UI_REP_TYPE || !s->keyboard)
         return 0;
     if (ev->type == SDL_TEXTINPUT) {
@@ -1368,6 +1392,13 @@ static void report_page(int from_crash)
     /* The sockets come up on the main thread (upd_begin says why). */
     if (gdl_nx_sockets() != 0)
         printf("gdl: report: no network; a report will be saved instead\n");
+#elif defined(__ANDROID__)
+    /* The pad goes on, as on the Switch; OK or a tap on the page brings up
+     * Android's on-screen keyboard, which types into the box. */
+    s->switch_buttons = g.s.switch_buttons;
+    s->keyboard = 0;
+    s->screen_kb = 1;
+    s->deck = 0;
 #else
     s->switch_buttons = g.s.switch_buttons;
     s->keyboard = 1;
@@ -1384,6 +1415,7 @@ static void report_page(int from_crash)
     gdl_event_hook = report_event;
     g.held = ~0u;
     report_keys = 0;
+    report_tap = report_kb_done = 0;
     for (;;) {
         unsigned b;
         int r;
@@ -1400,9 +1432,16 @@ static void report_page(int from_crash)
             if (!SDL_IsTextInputActive())
                 SDL_StartTextInput();
             b = 0;
+        } else if (s->step == UI_REP_TYPE && s->screen_kb) {
+            if (report_tap && !SDL_IsTextInputActive())
+                SDL_StartTextInput();
+            if (report_kb_done && SDL_IsTextInputActive())
+                SDL_StopTextInput();
         } else if (SDL_IsTextInputActive()) {
             SDL_StopTextInput();
         }
+        report_tap = report_kb_done = 0;
+        s->typing = s->screen_kb && SDL_IsTextInputActive();
         r = ui_report_input(s, report_buttons(b) | report_keys);
         report_keys = 0;
         ui_report_poll(s);
@@ -1413,6 +1452,14 @@ static void report_page(int from_crash)
 #ifdef __SWITCH__
         if (r == UI_REP_KEYBOARD)
             report_swkbd(s);
+#else
+        /* OK brings the on-screen keyboard up, or puts it away. */
+        if (r == UI_REP_KEYBOARD) {
+            if (SDL_IsTextInputActive())
+                SDL_StopTextInput();
+            else
+                SDL_StartTextInput();
+        }
 #endif
         if (r == UI_REP_OPEN_URL && SDL_OpenURL(s->url_full) != 0)
             printf("gdl: report: no browser to open the issue form (%s)\n", SDL_GetError());
