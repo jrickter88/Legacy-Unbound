@@ -1,0 +1,52 @@
+name: Native Windows reconnect verification
+on:
+  push:
+    branches: [verify-reconnect-native-windows]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        game: ['ON', 'OFF']
+    env:
+      FULL_GAME: ${{ matrix.game }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact PR inputs
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD^
+          if ($head -ne '690fae07674172e53d36fc16e4b12716c95a2923') { throw "Unexpected PR base: $head" }
+          git diff --exit-code HEAD^ HEAD -- src include decomp CMakeLists.txt server
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Configure and compile native Windows
+        shell: pwsh
+        run: |
+          python -m pip install capstone
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake -S . -B out -G 'Visual Studio 17 2022' -A x64 "-DGDL_GAME_C=$env:FULL_GAME" -DGDL_DATA_AT_RUNTIME=ON -DGDL_FFMPEG=OFF -DGDL_NET_BUILD=690fae0767/0fc4e1572d
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build out --config Release --parallel 4 --target gdl xapi_resume xapi_store xapi_net
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir out -C Release -R '^(xapi_resume|xapi_store|xapi_net)$' --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Exercise real UDP timeout and original-seat recovery
+        if: matrix.game == 'OFF'
+        shell: pwsh
+        run: |
+          Push-Location server
+          go test ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -o ../out/legacy-relay.exe .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          python tools/scripts/verify_native_reconnect.py --exe out/Release/gdl.exe --relay out/legacy-relay.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
