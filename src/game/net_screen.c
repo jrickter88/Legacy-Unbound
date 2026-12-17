@@ -257,12 +257,6 @@ static int copy_pressed(void)
     return ctrl_key(SDL_SCANCODE_C, &was);
 }
 
-static int paste_pressed(void)
-{
-    static int was;
-    return ctrl_key(SDL_SCANCODE_V, &was);
-}
-
 /* The host's room can be shared as an invite link only on the build's own
  * server: the link's page and a friend's game both mean that one. */
 static int invite_server(void)
@@ -638,20 +632,11 @@ static int refused_page(int back)
     return 1;
 }
 
-/* The codes' letters (server/proto.go): no I, L, O, 0 or 1. */
-static const char room_letters[] = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+/* Use the same alphabet as clipboard and invite-link validation. */
+static const char room_letters[] = GDL_INVITE_LETTERS;
 
-/* A key typed on the keyboard since the last call: a code letter, '\b'
- * for Backspace, or 0 (Enter is START, read with the pad). Read from the key state, as the
- * game's own keyboard is (no text input events reach the start screen). */
-static int typed_keys(int any);
-static int typed(void)
-{
-    return typed_keys(0);
-}
-
-/* any: every letter and digit (cross-save's codes, ui_saves.c, read 0 and
- * 1 and leave out U), else the room codes' letters only. */
+/* Cross-save keeps its existing key-state input. Room codes use key events
+ * below so a short tap and the keyboard layout are preserved. */
 static int typed_keys(int any)
 {
     static Uint8 was[SDL_NUM_SCANCODES];
@@ -681,11 +666,78 @@ static int typed_keys(int any)
     return got;
 }
 
-/* Join online: the room code, from the keyboard or the pad (up and down
- * pick each letter, left and right move). 1 with six letters in code, 0
- * when the player backed out. */
+/* Room-code text must not also operate a game binding. With the default
+ * bindings, T is D-pad Up; applying both inputs turns a freshly typed T
+ * into U. Consume logical key-down events rather than polling held keys,
+ * which also misses a press released before the next poll. */
+static int code_keyboard;
+static unsigned code_action;
+static int code_event(const void *e)
+{
+    const SDL_Event *ev = (const SDL_Event *)e;
+    SDL_Keycode key;
+    int c = 0, pos;
+
+    if (ev->type != SDL_KEYDOWN)
+        return 0;
+    key = ev->key.keysym.sym;
+    if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_ESCAPE) {
+        code_keyboard = 1;
+        if (!ev->key.repeat && !code_action)
+            code_action = key == SDLK_ESCAPE ? B_BACK : B_START;
+        return 1;
+    }
+    if (key >= SDLK_a && key <= SDLK_z)
+        c = 'A' + (key - SDLK_a);
+    else if (key >= SDLK_0 && key <= SDLK_9)
+        c = '0' + (key - SDLK_0);
+    else if (key >= SDLK_KP_1 && key <= SDLK_KP_9)
+        c = '1' + (key - SDLK_KP_1);
+    else if (key == SDLK_KP_0)
+        c = '0';
+    else if (key == SDLK_BACKSPACE)
+        c = '\b';
+    if (!c)
+        return 0; /* Arrow keys and controllers keep their normal bindings. */
+
+    /* SDL's merged keyboard/pad state still sees these physical keys. */
+    code_keyboard = 1;
+    if (ev->key.repeat)
+        return 1;
+    if (ev->key.keysym.mod & (KMOD_CTRL | KMOD_GUI)) {
+        if (key == SDLK_v) {
+            char pasted[7];
+            char *t = SDL_GetClipboardText();
+            if (gdl_invite_from_text(t, pasted)) {
+                memcpy(g.s.code, pasted, 7);
+                g.s.code_pos = 5;
+                g.s.note = "Pasted. Press Enter to join.";
+            } else {
+                g.s.note = "The clipboard holds no room code or invite link.";
+            }
+            SDL_free(t);
+        }
+        return 1;
+    }
+
+    pos = g.s.code_pos;
+    if (c == '\b') {
+        if (!g.s.code[pos] && pos > 0)
+            pos = --g.s.code_pos;
+        g.s.code[pos] = 0;
+    } else if (strchr(room_letters, c)) {
+        g.s.code[pos] = (char)c;
+        if (pos < 5)
+            g.s.code_pos++;
+    }
+    return 1;
+}
+
+/* Join online: type a room code or use the pad to pick each letter.
+ * Return 1 with all six letters, or 0 when the player backs out. */
 static int code_entry(char *code)
 {
+    int (*old_hook)(const void *) = gdl_event_hook;
     int n = (int)strlen(room_letters);
 
     const char *last = getenv("GDL_NET_LAST_ROOM");
@@ -706,46 +758,25 @@ static int code_entry(char *code)
         g.s.code_pos = 5;
     }
     g.held = ~0u;
-    typed();
+    gdl_event_hook = code_event;
     for (;;) {
         unsigned b;
-        int c, pos = g.s.code_pos;
-        char *ch = &g.s.code[pos];
+        int pos;
+        char *ch;
 
+        code_keyboard = 0;
+        code_action = 0;
         if (!gdl_platform_poll()) {
+            gdl_event_hook = old_hook;
             screen_close();
             exit(0);
         }
         b = pressed();
-        c = typed();
-        if (ctrl_held())
-            c = 0; /* Ctrl+V's V isn't a letter typed */
-        if (paste_pressed()) {
-            /* A code, an invite link or its page's address, pasted. */
-            char pasted[7];
-            char *t = SDL_GetClipboardText();
-            if (gdl_invite_from_text(t, pasted)) {
-                memcpy(g.s.code, pasted, 7);
-                g.s.code_pos = 5;
-                g.s.note = "Pasted. Press Enter to join.";
-            } else {
-                g.s.note = "The clipboard holds no room code or invite link.";
-            }
-            SDL_free(t);
-        }
-        if (c) {
-            /* Z and X on the keyboard are also the game's A and B. */
-            b &= ~(unsigned)(B_OK | B_BACK);
-            if (c == '\b') {
-                if (!*ch && pos > 0)
-                    ch = &g.s.code[--g.s.code_pos];
-                *ch = 0;
-            } else {
-                *ch = (char)c;
-                if (pos < 5)
-                    g.s.code_pos++;
-            }
-        }
+        if (code_keyboard)
+            b = 0;
+        b |= code_action;
+        pos = g.s.code_pos;
+        ch = &g.s.code[pos];
         if (b & (B_UP | B_DOWN)) {
             const char *at = *ch ? strchr(room_letters, *ch) : NULL;
             int i = !at ? (b & B_UP ? 0 : n - 1) : ((int)(at - room_letters) + (b & B_UP ? 1 : n - 1)) % n;
@@ -755,11 +786,14 @@ static int code_entry(char *code)
             g.s.code_pos--;
         if ((b & B_RIGHT) && pos < 5 && *ch)
             g.s.code_pos++;
-        if (b & B_BACK)
+        if (b & B_BACK) {
+            gdl_event_hook = old_hook;
             return 0;
+        }
         if (b & (B_OK | B_START)) {
             if (strlen(g.s.code) == 6) {
                 memcpy(code, g.s.code, 7);
+                gdl_event_hook = old_hook;
                 return 1;
             }
             if (*ch && pos < 5)
