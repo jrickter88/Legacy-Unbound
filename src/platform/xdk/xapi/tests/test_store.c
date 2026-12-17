@@ -551,6 +551,41 @@ int main(void)
             CHECK_EQ(game_list(), 0xFF);
             CHECK_EQ(gdl_store_seat_set(0, four_mine, 8), -1); /* not seat 0's records */
             gdl_store_view(-1);
+
+            /* Returning player 4: replay the original match, not the
+             * current contents of a slot. Replayed saves stay in memory.
+             * After activation an unchanged disk slot may be written, but
+             * an occupied slot with unrelated data may not. */
+            CHECK_EQ(gdl_store_load_resume(four, len, 3), 0);
+            gdl_store_view(3);
+            CHECK(game_load(7, back));
+            CHECK_EQ(gold(back), 1007);
+            character(c, "REPLAY", 7007);
+            game_save(7, c);
+            game_save(6, c);
+            CHECK(game_load(7, back));
+            CHECK_EQ(gold(back), 7007);
+            CHECK(disk_body("full", 7, back));
+            CHECK_EQ(gold(back), 4444);
+            CHECK(disk_body("full", 6, back));
+            CHECK_EQ(gold(back), 1006);
+            gdl_store_resume_live();
+            character(c, "LIVE", 6006);
+            game_save(6, c);
+            game_save(7, c);
+            CHECK(disk_body("full", 6, back));
+            CHECK_EQ(gold(back), 6006);
+            CHECK(disk_body("full", 7, back));
+            CHECK_EQ(gold(back), 4444);
+            CHECK_EQ(gdl_store_seat_restore(3, full[3], 8), -1);
+            /* The same protection when the returning player originally
+             * joined late: their original records are in the suffix. */
+            CHECK_EQ(gdl_store_load_resume(three, len3, 3), 0);
+            CHECK_EQ(gdl_store_seat_restore(3, full[3], 8), 0);
+            gdl_store_view(3);
+            CHECK(game_load(7, back));
+            CHECK_EQ(gold(back), 1007);
+            gdl_store_view(-1);
         }
     }
 

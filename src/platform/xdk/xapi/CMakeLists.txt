@@ -96,6 +96,7 @@ gdl_xapi_test(store)
 gdl_xapi_test(savebundle)
 # LAN play's packets: protocol 2's header and the 1,200-byte cap (net_wire.c).
 gdl_xapi_test(net)
+gdl_xapi_test(resume)
 # A session's log of final frames, for catching a console up (net_log.c).
 gdl_xapi_test(net_log)
 gdl_xapi_test(timer)
